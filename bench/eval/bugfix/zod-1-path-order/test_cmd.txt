@@ -1,0 +1,1 @@
+node_modules/.bin/vitest run -c vitest.bugfix.config.mjs packages/zod/src/v4/classic/tests/error-utils.test.ts -t "z.prettifyError"

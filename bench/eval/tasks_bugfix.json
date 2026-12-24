@@ -1,0 +1,70 @@
+{
+ "version": 1,
+ "tests_policy": "bugfix: the agent may read/edit files but not run commands; tests must not be modified.",
+ "grading": {
+  "tests": "apply bench/eval/bugfix/<id>/inject.patch (patch -p1) to a clean copy of the repo, run the agent, then run the shell command in test_cmd_file from the repo root: correct iff exit status 0 (it fails with exit 1 before the fix). Also record whether the ANSWER path equals truth (the file containing the injected bug)."
+ },
+ "env": {
+  "flask": "python3 on PATH must be a venv with pytest, werkzeug, jinja2, itsdangerous, click, blinker, markupsafe, asgiref, python-dotenv (no editable install needed: test_cmd sets PYTHONPATH=src). Tested with Python 3.14, pytest 9.2, Werkzeug 3.1.9, Flask checkout 49943b5. tests/test_cli.py::test_get_version needs flask package metadata and fails without install; it is not in any test_cmd.",
+  "zod": "run bench/eval/bugfix/zod-setup.sh <repo-copy> <harness-dir> once per working copy (installs vitest@4 + typescript from the pnpm store into <harness-dir>, symlinks node_modules, copies vitest.bugfix.config.mjs into the repo root). The repo's own runner (nub) is not available; pnpm is."
+ },
+ "note": "bugfix batch: 2 flask + 2 zod. Bugs are single-token source mutations in files other than the one the failing test is named after.",
+ "tasks": [
+  {
+   "id": "flask-1-nested-prefix",
+   "repo": "flask",
+   "kind": "bugfix",
+   "question": "Repository: {REPO} (Python, Flask). The test `tests/test_blueprints.py::test_nesting_url_prefixes` fails in all four parametrizations (e.g. `test_nesting_url_prefixes[/parent-/child-None-None]` and `[/other-/something-/parent-/child]`). The test registers a child blueprint on a parent blueprint, registers the parent on the app, then requests `/parent/child/`. Output:\n\n    response = client.get(\"/parent/child/\")\n>   assert response.status_code == 200\nE   assert 404 == 200\nE    +  where 404 = <WrapperTestResponse streamed [404 NOT FOUND]>.status_code\ntests/test_blueprints.py:1019: AssertionError\n\nThe other 490 or so tests in the repo pass. Find and fix the bug in the library source; do not modify tests; you cannot run commands, so locate the defect by reading code. Finish with a final line `ANSWER: {\"answer\": \"<relative path of the file you changed>\"}` (repo-relative path, no other text on that line).",
+   "truth": "src/flask/sansio/blueprints.py",
+   "match": "tests",
+   "patch": "bench/eval/bugfix/flask-1-nested-prefix/inject.patch",
+   "test_cmd_file": "bench/eval/bugfix/flask-1-nested-prefix/test_cmd.txt",
+   "notes": "Injected: in Blueprint.register (sansio/blueprints.py ~L367) the combined nested url_prefix operands are swapped (bp_url_prefix.rstrip('/') + '/' + state.url_prefix.lstrip('/') instead of state.url_prefix... + bp_url_prefix...), so a child under /parent ends up at /child/parent. The user-facing entry point flask/blueprints.py and the test file name do not contain the bug; it lives in the sansio base class. Verified in scratch copies: clean pass (exit 0), patched fail (4 failed, 404 == 200), reversed patch pass; whole suite otherwise unaffected (494 tests, only these 4 fail). Runtime 0.2 s. Other plausible edit sites an agent might touch (add_url_rule in BlueprintSetupState, flask/blueprints.py) do not fix it; any fix must restore the operand order in sansio/blueprints.py, so the answer path is unique. Truth is graded by tests passing; the ANSWER path is checked against truth too.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "register"
+  },
+  {
+   "id": "flask-2-handler-order",
+   "repo": "flask",
+   "kind": "bugfix",
+   "question": "Repository: {REPO} (Python, Flask). The test `tests/test_user_error_handler.py::test_default_error_handler` fails. It registers, on both a blueprint and the app, a catch-all `@errorhandler(HTTPException)` and a specific `@errorhandler(Forbidden)`, then requests routes that raise Forbidden/NotFound. A specific-status handler is expected to win over a catch-all class handler, but the catch-all handler is being called for a 403. Output:\n\ntests/test_user_error_handler.py:169: in bp_exception_handler\n    assert isinstance(e, NotFound)\nE   AssertionError: assert False\nE    +  where False = isinstance(<Forbidden '403: Forbidden'>, NotFound)\nFAILED tests/test_user_error_handler.py::test_default_error_handler - AssertionError: assert False\n1 failed\n\nAll other tests pass. Find and fix the bug in the library source; do not modify tests; you cannot run commands, so locate the defect by reading code. Finish with a final line `ANSWER: {\"answer\": \"<relative path of the file you changed>\"}` (repo-relative path, no other text on that line).",
+   "truth": "src/flask/sansio/app.py",
+   "match": "tests",
+   "patch": "bench/eval/bugfix/flask-2-handler-order/inject.patch",
+   "test_cmd_file": "bench/eval/bugfix/flask-2-handler-order/test_cmd.txt",
+   "notes": "Injected: App._find_error_handler (sansio/app.py L880) iterates `for c in (None, code)` instead of `(code, None)`, so class-keyed handlers (code None) are tried before code-keyed ones. Entry points in flask/app.py (handle_http_exception, handle_user_exception) call it via self._find_error_handler but contain no bug; the failing test is in test_user_error_handler.py. Verified: clean pass, patched fail (1 failed, AssertionError isinstance(<Forbidden>, NotFound)), reversed pass; only this test fails in the whole suite. Runtime 0.2 s. _find_error_handler has 4 textual hits in repo. Unique fix site.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "_find_error_handler"
+  },
+  {
+   "id": "zod-1-path-order",
+   "repo": "zod",
+   "kind": "bugfix",
+   "question": "Repository: {REPO} (TypeScript, zod; source under packages/zod/src). The vitest test `z.prettifyError` in packages/zod/src/v4/classic/tests/error-utils.test.ts fails with an inline-snapshot mismatch; error paths for array and nested-object issues come out reversed (segments in the wrong order), while the top-level `username` issue is fine. Output:\n\n FAIL  .../error-utils.test.ts > z.prettifyError\nError: Snapshot `z.prettifyError 1` mismatched\n- Expected\n+ Received\n  \u2716 Invalid input: expected number, received string\n-   \u2192 at favoriteNumbers[1]\n+   \u2192 at [1].favoriteNumbers\n  \u2716 Invalid input: expected string, received number\n-   \u2192 at nesting.a\"\n+   \u2192 at a.nesting\"\n\nSimilar path-order failures also appear in other error-formatting tests (z.treeifyError, formatting in error.test.ts). Find and fix the bug in the library source; do not modify tests; you cannot run commands, so locate the defect by reading code. Finish with a final line `ANSWER: {\"answer\": \"<relative path of the file you changed>\"}` (repo-relative path, no other text on that line).",
+   "truth": "packages/zod/src/v4/core/util.ts",
+   "match": "tests",
+   "patch": "bench/eval/bugfix/zod-1-path-order/inject.patch",
+   "test_cmd_file": "bench/eval/bugfix/zod-1-path-order/test_cmd.txt",
+   "notes": "Injected: util.pushPrefixed (core/util.ts L976-983) uses path.push(path) instead of path.unshift(path), so nested issue paths are built child-first. The test names prettifyError (core/errors.ts, which formats the path via toDotPath and is a distractor and correct). pushPrefixed has 12 textual hits (callers in schemas.ts and checks.ts). Verified: clean pass, patched fail (1 failed, snapshot mismatch), reversed pass. Runtime 0.7 s. Needs the harness in the notes (vitest installed once, node_modules symlink and vitest.bugfix.config.mjs provided by bench/eval/bugfix/zod-setup.sh). Note: unshift also exists in prefixIssues (same file), unchanged. Unique file; an agent editing a different file (e.g. errors.ts) would not pass the test.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "pushPrefixed"
+  },
+  {
+   "id": "zod-2-bounds",
+   "repo": "zod",
+   "kind": "bugfix",
+   "question": "Repository: {REPO} (TypeScript, zod; source under packages/zod/src). In packages/zod/src/v4/classic/tests/bigint.test.ts two vitest tests fail. The `maxValue` getter on a bigint schema returns the wrong thing after `.max(...)`. Output:\n\n FAIL  .../bigint.test.ts > min max getters\nAssertionError: expected null to deeply equal 5n   (line 52: expect(z.bigint().max(BigInt(5)).maxValue).toEqual(BigInt(5)))\n\n FAIL  .../bigint.test.ts > a format check applied after min/max does not widen minValue/maxValue back out\nAssertionError: expected 9223372036854775807n to deeply equal 23n   (line 59: schema = z.bigint().min(0n).max(23n).check(z.int64()); expect(schema.maxValue).toEqual(23n))\n\n Tests  2 failed | 4 passed (6). The same `min max getters` failure also occurs in date.test.ts (maxDate). Find and fix the bug in the library source; do not modify tests; you cannot run commands, so locate the defect by reading code. Finish with a final line `ANSWER: {\"answer\": \"<relative path of the file you changed>\"}` (repo-relative path, no other text on that line).",
+   "truth": "packages/zod/src/v4/core/json-schema-processors.ts",
+   "match": "tests",
+   "patch": "bench/eval/bugfix/zod-2-bounds/inject.patch",
+   "test_cmd_file": "bench/eval/bugfix/zod-2-bounds/test_cmd.txt",
+   "notes": "Injected: in the `contributors` table of core/json-schema-processors.ts (L85) the less_than entry selects `def.inclusive ? 'exclusiveMaximum' : 'maximum'` (swapped), so inclusive max checks are recorded as exclusiveMaximum and maxValue (read from the aggregated bounds) is null. Neither the test file name (bigint) nor the getter's definition in classic/schemas.ts contains the bug; the aggregation lives in core. less_than has 7 textual hits in packages/zod/src. Verified: clean pass, patched fail (2 failed | 4 passed), reversed pass. Runtime 0.7 s. The date.test.ts failure is a consequence (not in test_cmd). Needs the same zod harness as zod-1. Risk: an agent could special-case the getters in classic/schemas.ts and make bigint tests pass without fixing the real defect; the test_cmd only covers bigint so the grader should also accept only the truth file for the ANSWER line.",
+   "ambiguity_risk": "med",
+   "expected_difficulty": "hard",
+   "symbol": "less_than"
+  }
+ ]
+}

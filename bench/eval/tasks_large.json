@@ -1,0 +1,130 @@
+{
+ "version": 1,
+ "tests_policy": "locate: n/a; refs and callers: test files excluded in every question (stated in question text).",
+ "grading": {
+  "set": "F1 on set of strings; correct iff F1==1.0 when |truth|<=6 else F1>=0.9",
+  "exact_string": "equal after whitespace trim"
+ },
+ "note": "large-repo navigation batch (django, vscode/src/vs). Symbols have >=50 textual hits repo-wide (or the featured name does) and a unique class/file context stated in the question.",
+ "tasks": [
+  {
+   "id": "django-1-locate",
+   "repo": "django",
+   "kind": "locate",
+   "question": "Repository: {REPO} (Python, Django source). Many classes under django/ define a method named `get_internal_type`. Exactly one non-test file defines a `get_internal_type` method whose whole body just delegates to the same-named method of the instance's `output_field` attribute (it returns `self.output_field.get_internal_type()`). Which file is it? Answer with the repo-relative path (forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "django/db/models/fields/generated.py",
+   "match": "exact_string",
+   "notes": "rg 'return self\\.output_field\\.get_internal_type' over the whole repo: single hit, django/db/models/fields/generated.py:202 (GeneratedField.get_internal_type, def L201). Near-miss traps: reverse_related.py:126 returns self.field.get_internal_type() (attribute is `field`, not `output_field`); contenttypes/fields.py:556 and gis conversion.py return string literals; ~28 other defs in fields/__init__.py return literals. Re-verified by listing all 'def get_internal_type' (rg, 30+ defs) and reading each non-literal body. get_internal_type has 101 textual hits (rg -w -c over repo).",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "get_internal_type",
+   "truth_symbol": "get_internal_type"
+  },
+  {
+   "id": "django-2-refs",
+   "repo": "django",
+   "kind": "refs",
+   "question": "Repository: {REPO} (Python, Django source). List every Python source file (.py) under django/ that references the identifier `use_fieldset` in code: this covers the class-level attribute on form widgets, the `BoundField.use_fieldset` property, and any read or assignment of the attribute elsewhere (including in the file(s) that define it). Template files (.html), docs/ and tests/ do not count, and mentions only in comments or docstrings do not count. Report repo-relative paths. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "django/contrib/admin/helpers.py",
+    "django/contrib/admin/widgets.py",
+    "django/forms/boundfield.py",
+    "django/forms/widgets.py"
+   ],
+   "match": "set",
+   "notes": "rg -w use_fieldset django: .py hits in forms/boundfield.py (L299 read, L324 def property, L328 read), forms/widgets.py (L325,578,970,1012,1178 class attrs), contrib/admin/widgets.py (L31,127 class attrs, L305 self.use_fieldset = widget.use_fieldset), contrib/admin/helpers.py (L176 read). The only other hits are the two field.html templates (excluded by question). Re-verified with a Python scan of all django/**/*.py for \\buse_fieldset\\b: same 4 files. boundfield.py L326 docstring mention is within a function that also has real uses. 74 textual hits repo-wide (rg -w -c), most in tests/docs.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "use_fieldset"
+  },
+  {
+   "id": "django-3-callers",
+   "repo": "django",
+   "kind": "callers",
+   "question": "Repository: {REPO} (Python, Django source). Which functions or methods under django/ directly call the METHOD `applied_migrations()` of class `MigrationRecorder` (defined in django/db/migrations/recorder.py)? Beware: `MigrationLoader` has an attribute that is also named `applied_migrations` (a dict, not called) and the executor has local variables with the same name; those are not calls of the method. Count only real call expressions in non-test code under django/ (tests/ and docs/ are excluded). Report each as `repo-relative-path::function_name` using the bare function or method name without class prefix (e.g. `django/x/y.py::run`). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "django/core/management/commands/showmigrations.py::show_list",
+    "django/db/migrations/executor.py::check_replacements",
+    "django/db/migrations/loader.py::build_graph",
+    "django/db/migrations/loader.py::check_consistent_history"
+   ],
+   "match": "set",
+   "notes": "rg 'applied_migrations\\(' django: showmigrations.py:88 (show_list, def L80), executor.py:305 (check_replacements, def L294), loader.py:288 (build_graph, def L274), loader.py:350 (check_consistent_history, def L344); recorder.py:84 is the def. Re-verified with an ast walk of django/**/*.py (Call nodes with attr 'applied_migrations'): identical 4 results. All other 'applied_migrations' hits are the loader attribute or local dicts (executor.py L86,190). Test callers (tests/migrations/*) excluded. 65 textual hits (rg -w -c over repo).",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "applied_migrations"
+  },
+  {
+   "id": "django-4-callpath",
+   "repo": "django",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (Python, Django source), file django/contrib/admin/filters.py. The method `choices` of class `DateFieldListFilter` calls some method B directly (a method on `self`), and B directly calls `get_queryset` on a `ChangeList` object (class `ChangeList` in django/contrib/admin/views/main.py). Name B (method name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "get_facet_queryset",
+   "match": "exact_string",
+   "notes": "DateFieldListFilter (L464-563) .choices L541: calls self.get_facet_queryset(changelist) (L543) and changelist.get_query_string(...). FacetsMixin.get_facet_queryset (L83-89) calls changelist.get_queryset(self.request, exclude_parameters=...) at L84. ChangeList.get_queryset is main.py:464; main.py references get_queryset only at L90 (model_admin.get_queryset, different class), L144, L464. get_query_string (main.py:279) does not call get_queryset. get_facet_queryset is the only callee of choices that reaches ChangeList.get_queryset. `get_queryset` has 338 textual hits repo-wide (rg -w -c), 8 for get_facet_queryset.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "get_facet_queryset"
+  },
+  {
+   "id": "vscode-1-locate",
+   "repo": "vscode",
+   "kind": "locate",
+   "question": "Repository: {REPO} (TypeScript, VS Code, restrict to src/vs and ignore test files). Which file defines the public method `getIndexOf(sum: number)` that maps a cumulative sum back to an element index plus the remainder inside that element, over a plain array of non-negative integers (not over tree nodes and not over keybinding list entries)? The name `getIndexOf` is defined in several unrelated places. Answer with the repo-relative path (forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "src/vs/editor/common/model/prefixSumComputer.ts",
+   "match": "exact_string",
+   "notes": "rg -n '^\\s*(public |private |protected |static )*getIndexOf\\s*\\(' src/vs gives: editor/common/model/prefixSumComputer.ts:153 and :235 (two classes, same file), pieceTreeTextBuffer/pieceTreeBase.ts:1345 (private, takes TreeNode: excluded by question), workbench/contrib/preferences/browser/keybindingsEditor.ts:666 (private, takes IKeybindingItemEntry: excluded), editor/test/common/viewModel/prefixSumComputer.test.ts:17 (test interface: excluded). Both matching defs are in one file so the answer is unambiguous. 164 textual hits for getIndexOf under src (rg -w -c).",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "getIndexOf",
+   "truth_symbol": "getIndexOf"
+  },
+  {
+   "id": "vscode-2-refs",
+   "repo": "vscode",
+   "kind": "refs",
+   "question": "Repository: {REPO} (TypeScript, VS Code, restrict to src/vs). The classes `PrefixSumComputer` and `ConstantTimePrefixSumComputer` (src/vs/editor/common/model/prefixSumComputer.ts) both have a method `setValue(index, value)`. List every non-test source file under src/vs that contains at least one real call to `setValue` on an instance of either of these two classes (including through a field typed as one of them). Calls to any other `setValue` (editor models, config, inputs, etc.; the name is extremely common) do not count, nor do the definitions in prefixSumComputer.ts itself, nor comments. Test files (under any test/ directory or named *.test.ts) do not count. Report repo-relative paths. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "src/vs/editor/common/model/mirrorTextModel.ts",
+    "src/vs/editor/common/viewModel/viewModelLines.ts",
+    "src/vs/workbench/contrib/notebook/browser/diff/diffNestedCellViewModel.ts",
+    "src/vs/workbench/contrib/notebook/browser/view/notebookCellListView.ts",
+    "src/vs/workbench/contrib/notebook/browser/viewModel/codeCellViewModel.ts"
+   ],
+   "match": "set",
+   "notes": "Non-test files that mention either class (rg -w 'PrefixSumComputer|ConstantTimePrefixSumComputer'): mirrorTextModel, viewModelLines, findModel, diffNestedCellViewModel, codeCellViewModel, notebookCellListView, notebookCellList, chatEditingNotebookEditorIntegration (+ the defining file). Of these, setValue is called on the instance in: mirrorTextModel.ts:127 (_lineStarts), viewModelLines.ts:247,432,449 (projectedModelLineLineCounts), codeCellViewModel.ts:479 (_outputsTop), diffNestedCellViewModel.ts:133 (_outputsTop), notebookCellListView.ts:92-163 (_prefixSumComputer). findModel, notebookCellList and chatEditingNotebookEditorIntegration only call getPrefixSum/getIndexOf/getTotalSum, not setValue. MirrorTextModel subclasses (textModelSync.impl.ts, extHostDocumentData.ts, textMateWorkerTokenizer.ts) share _lineStarts but never call setValue on it (rg for _lineStarts[!?]?\\.setValue only matches mirrorTextModel). Second pass: rg of '(_lineStarts|_prefixSumComputer|_outputsTop|projectedModelLineLineCounts|hiddenRangesPrefixSum|_findMatchesStarts|changeIndexComputer)[!?]?\\.(setValue|insertValues|removeValues)\\(' returns exactly these 5 files. setValue has 1044 textual hits (rg -w -c over src/vs).",
+   "ambiguity_risk": "med",
+   "expected_difficulty": "hard",
+   "symbol": "setValue"
+  },
+  {
+   "id": "vscode-3-callers",
+   "repo": "vscode",
+   "kind": "callers",
+   "question": "Repository: {REPO} (TypeScript, VS Code, restrict to src/vs). Which functions or methods directly call `getIndexOf` on an instance of the class `ConstantTimePrefixSumComputer` (src/vs/editor/common/model/prefixSumComputer.ts)? Calls to `getIndexOf` on the other class in that file (`PrefixSumComputer`) and to unrelated methods that happen to be named `getIndexOf` do not count. Count only real calls in non-test code (test directories and *.test.ts are excluded). Report each as `repo-relative-path::function_name` using the bare method name without class prefix (e.g. `src/vs/x/y.ts::foo`). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "src/vs/editor/common/viewModel/viewModelLines.ts::getViewLineInfo",
+    "src/vs/editor/common/viewModel/viewModelLines.ts::getViewLinesData",
+    "src/vs/editor/common/viewModel/viewModelLines.ts::validateViewPosition",
+    "src/vs/workbench/contrib/notebook/browser/view/notebookCellListView.ts::indexAt"
+   ],
+   "match": "set",
+   "notes": "ConstantTimePrefixSumComputer is referenced only by viewModelLines.ts (field projectedModelLineLineCounts, L88/L172) and notebookCellListView.ts (field _prefixSumComputer, L24) outside its own file and its test (rg -w -l). getIndexOf calls on those fields: viewModelLines.ts:491 (getViewLineInfo, def L489), :784 (getViewLinesData, def L779), :819 (validateViewPosition, def L816); notebookCellListView.ts:211 (indexAt, def L195, class NotebookCellsLayout). Other getIndexOf calls are on PrefixSumComputer-typed fields (findModel._findMatchesStarts, notebookCellList.hiddenRangesPrefixSum, extHostDocumentData/textModelSync _lineStarts, chatEditing changeIndexComputer) or on pieceTreeBase's own private getIndexOf, and are excluded by the question. 164 textual hits for getIndexOf (rg -w -c, src).",
+   "ambiguity_risk": "med",
+   "expected_difficulty": "hard",
+   "symbol": "getIndexOf"
+  },
+  {
+   "id": "vscode-4-callpath",
+   "repo": "vscode",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (TypeScript, VS Code), file src/vs/editor/common/viewModel/viewModelLines.ts, class `ViewModelLinesFromProjectedModel`. Its method `getViewLineMinColumn` calls some private method B of the same class directly, and B directly calls `getIndexOf` on a `ConstantTimePrefixSumComputer`. Name B (method name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "getViewLineInfo",
+   "match": "exact_string",
+   "notes": "getViewLineMinColumn (L758) body: this.getViewLineInfo(viewLineNumber) then modelLineProjections[..].getViewLineMinColumn(...) (a different class's method, not B). getViewLineInfo (L489) calls _toValidViewLineNumber and this.projectedModelLineLineCounts.getIndexOf (L491, field type ConstantTimePrefixSumComputer). Note ViewModelLinesFromModelAsIs (L1153) is a different class in the same file; getMinColumnOfViewLine (L497) exists but is not called by getViewLineMinColumn and does not call getIndexOf. getIndexOf has 164 textual hits (rg -w -c, src).",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "getViewLineInfo"
+  }
+ ]
+}

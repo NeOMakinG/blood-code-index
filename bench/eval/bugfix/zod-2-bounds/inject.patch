@@ -1,0 +1,11 @@
+--- a/packages/zod/src/v4/core/json-schema-processors.ts
++++ b/packages/zod/src/v4/core/json-schema-processors.ts
+@@ -82,7 +82,7 @@
+ 
+ const contributors: Record<string, Contributor> = {
+   greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
+-  less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
++  less_than: (agg, def) => narrowMax(agg, def.inclusive ? "exclusiveMaximum" : "maximum", def.value),
+   multiple_of: (agg, def) => addDivisor(agg, def.value),
+   number_format: formatContributor(NUMBER_FORMAT_RANGES),
+   bigint_format: formatContributor(BIGINT_FORMAT_RANGES),

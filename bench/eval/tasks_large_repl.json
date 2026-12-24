@@ -1,0 +1,123 @@
+{
+ "version": 1,
+ "tests_policy": "locate: n/a; refs and callers: test files excluded in every question (stated in question text).",
+ "grading": {
+  "set": "F1 on set of strings; correct iff F1==1.0 when |truth|<=6 else F1>=0.9",
+  "exact_string": "equal after whitespace trim"
+ },
+ "note": "replacements for the tasks_large.json entries a model answered with no tools (django-1-locate, django-3-callers, django-4-callpath, vscode-1-locate, vscode-4-callpath). Symbols are obscure and repo-specific; unlike tasks_large.json they are not chosen for a high textual hit count.",
+ "tasks": [
+  {
+   "id": "django-5-refs",
+   "repo": "django",
+   "kind": "refs",
+   "question": "Repository: {REPO} (Python, Django source). List every Python source file (.py) under django/ that references the function `make_hashable` in code: its definition, any import of it, any call to it, or passing it as a value (the file that defines it counts). docs/ and tests/ do not count, and mentions only in comments or docstrings do not count. Report repo-relative paths. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "django/contrib/admin/utils.py",
+    "django/core/exceptions.py",
+    "django/db/models/base.py",
+    "django/db/models/expressions.py",
+    "django/db/models/fields/reverse_related.py",
+    "django/db/models/lookups.py",
+    "django/db/models/query_utils.py",
+    "django/db/models/sql/compiler.py",
+    "django/forms/models.py",
+    "django/utils/hashable.py",
+    "django/utils/tree.py"
+   ],
+   "match": "set",
+   "notes": "rg -wn make_hashable django: def at utils/hashable.py:4 (recursive uses L13, L23); the other 10 files each import it and call it at least once: admin/utils.py:452, exceptions.py:242, base.py:1355, expressions.py:538, reverse_related.py:146, lookups.py:182, query_utils.py:231, compiler.py:195, forms/models.py:869, tree.py:85. No file has comment-only mentions and there are no module-qualified uses (grep for 'utils import hashable' and 'hashable.make'). Re-verified with grep -rlE over django/**/*.py: same 11 files. The only other file in the repo is tests/utils_tests/test_hashable.py (excluded). 32 textual hits repo-wide (rg -w). Truth has 11 entries, so F1>=0.9 applies.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "make_hashable"
+  },
+  {
+   "id": "django-6-callers",
+   "repo": "django",
+   "kind": "callers",
+   "question": "Repository: {REPO} (Python, Django source). Which functions or methods under django/ directly call the function `resolve_relation` that is defined in django/db/migrations/utils.py? Beware: django/db/models/fields/related.py defines a different function with the same name; calls to that one do not count. Count only real call expressions in non-test code under django/ (tests/ and docs/ are excluded). Report each as `repo-relative-path::function_name` using the bare name of the enclosing function or method without class prefix (e.g. `django/x/y.py::run`), once per function even if it calls it several times. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "django/db/migrations/autodetector.py::_generate_through_model_map",
+    "django/db/migrations/autodetector.py::_get_dependencies_for_foreign_key",
+    "django/db/migrations/autodetector.py::generate_altered_fields",
+    "django/db/migrations/autodetector.py::generate_created_models",
+    "django/db/migrations/operations/models.py::references_model",
+    "django/db/migrations/state.py::update_model_field_relation",
+    "django/db/migrations/utils.py::field_references"
+   ],
+   "match": "set",
+   "notes": "Target def: migrations/utils.py:27. Importers: autodetector.py:17, operations/models.py:7, state.py:22. Calls: autodetector.py:258 (_generate_through_model_map, def L247), :723 (generate_created_models, def L640), :1267 and :1317 (generate_altered_fields, def L1240), :1652 and :1663 (_get_dependencies_for_foreign_key, def L1633); operations/models.py:139 (references_model, def L128); state.py:470 (update_model_field_relation, def L462); utils.py:74 and :93 (field_references, def L53). Trap: related.py:51 defines another resolve_relation, used by related.py:91,1406,1630 and models/base.py:271 (imported there from related). Re-verified with grep pairing each call with the preceding def, and by reading the call sites. 21 textual hits repo-wide (rg -w). Truth has 7 entries, so F1>=0.9 applies.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "hard",
+   "symbol": "resolve_relation"
+  },
+  {
+   "id": "vscode-5-refs",
+   "repo": "vscode",
+   "kind": "refs",
+   "question": "Repository: {REPO} (TypeScript, VS Code, restrict to src/vs). List every non-test source file under src/vs that references the exported function `getArtifactThemeIcon` in code: its definition, any import of it (including an import that renames it), or any call to it. The file that defines it counts. Files that only import other symbols from the same module do not count, nor do mentions only in comments. Test files (under any test/ directory or named *.test.ts) do not count. Report repo-relative paths. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "src/vs/platform/artifactIntegrations/browser/artifactDetailsList.ts",
+    "src/vs/workbench/contrib/chat/browser/widget/chatContentParts/chatArtifactActionContentPart.ts",
+    "src/vs/workbench/contrib/sessions/browser/chat/artifactActivitiesModel.ts",
+    "src/vs/workbench/contrib/sessions/browser/chat/artifactDetailsModel.ts",
+    "src/vs/workbench/contrib/sessions/browser/chat/artifactIntegrationGroup.ts",
+    "src/vs/workbench/contrib/sessions/browser/chat/artifactIntegrationPresentation.ts"
+   ],
+   "match": "set",
+   "notes": "rg getArtifactThemeIcon src: def at artifactDetailsList.ts:25 (also called L130); calls in chatArtifactActionContentPart.ts:71, artifactActivitiesModel.ts:115, artifactDetailsModel.ts:171,217,242,301,363, artifactIntegrationGroup.ts:79,546. artifactIntegrationPresentation.ts:21 imports it as `icon` and calls icon(...) at L87,180,315 (alias trap). Near misses that import only other symbols from artifactDetailsList.js: artifactDetailsView.ts, artifactDetailsPanel.ts, artifactActivities.ts, artifactButtons.ts, artifactStateLists.ts. Re-verified with grep -rlw over src and extensions (same 6 files, none in tests) and by checking every import of artifactDetailsList.js.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "getArtifactThemeIcon"
+  },
+  {
+   "id": "vscode-5-callers",
+   "repo": "vscode",
+   "kind": "callers",
+   "question": "Repository: {REPO} (TypeScript, VS Code, restrict to src/vs). Which functions or methods directly call the function `decodeProviderData` (defined in src/vs/platform/agentHost/node/agentPeerChats.ts, and also re-exported by another module)? Count only real calls in non-test code (test directories and *.test.ts are excluded); imports and re-exports are not calls. Report each as `repo-relative-path::function_name` using the bare name of the enclosing named function or method without class prefix (e.g. `src/vs/x/y.ts::foo`). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "src/vs/platform/agentHost/node/claude/claudeAgent.ts::getChatMetadata",
+    "src/vs/platform/agentHost/node/claude/claudeAgent.ts::materializeChat",
+    "src/vs/platform/agentHost/node/claude/claudeSavedChatReader.ts::readSdkSessionId",
+    "src/vs/platform/agentHost/node/copilot/copilotAgent.ts::_getFirstTurnText",
+    "src/vs/platform/agentHost/node/copilot/copilotAgent.ts::getChatMetadata",
+    "src/vs/platform/agentHost/node/copilot/copilotAgent.ts::getUserMessages",
+    "src/vs/platform/agentHost/node/copilot/copilotAgent.ts::materializeChat"
+   ],
+   "match": "set",
+   "notes": "Def agentPeerChats.ts:41, re-exported by agentChatBackings.ts:6, which all three callers import from. Calls: claudeAgent.ts:1916 (materializeChat, def L1903), :2238 (getChatMetadata, def L2229); claudeSavedChatReader.ts:87 (module function readSdkSessionId, def L85); copilotAgent.ts:6783 (getUserMessages, def L6781), :7473 (getChatMetadata, def L7463), :10828 (_getFirstTurnText, def L10820), :11644 (materializeChat, def L11628). Each call was read in its method body; none sits in a nested named function. Re-verified with grep -rnwc over src/vs: the only other file is test/node/agentPeerChats.test.ts (excluded). Truth has 7 entries, so F1>=0.9 applies.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "decodeProviderData"
+  },
+  {
+   "id": "vscode-6-callpath",
+   "repo": "vscode",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (TypeScript, VS Code), file src/vs/platform/agentHost/node/copilot/localModelBridge/shim/serverSupervisor.ts, class `ServerSupervisor`. There is exactly one call chain, through methods of this class, from its public method `start` to its private method `_probeWithoutApiKey`. A call made inside an arrow function that `start` passes to a queue counts as a call by `start`. Name every intermediate method on that chain, excluding `start` and `_probeWithoutApiKey` themselves (bare method names, any order). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "_confirmApiKeyEnforced",
+    "_doStart",
+    "_spawnUntilHealthy"
+   ],
+   "match": "set",
+   "notes": "start (L673) queues () => this._doStart(plan, reason) at L691; _doStart (L703) calls _spawnUntilHealthy at L746; _spawnUntilHealthy (L888) calls _confirmApiKeyEnforced at L959; _confirmApiKeyEnforced (L1046) calls _probeWithoutApiKey at L1054; _probeWithoutApiKey is defined at L1069. Each of these four private methods has exactly one call site in src/vs (rg, then grep -rnE over src/vs/**/*.ts; the one other hit is a doc comment at L1068), so the chain is unique. Near-miss methods on the same path that do not reach the target: _waitHealthy, _readProps, _warmUp, _stopOrThrow. match is `set`, unlike the exact_string callpath tasks in tasks_large.json, because there are three intermediates.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "_probeWithoutApiKey"
+  },
+  {
+   "id": "vscode-6-locate",
+   "repo": "vscode",
+   "kind": "locate",
+   "question": "Repository: {REPO} (TypeScript, VS Code, restrict to src/vs and ignore test files). Which file defines the small non-exported function that takes one line of terminal output and returns true only if the trimmed line is one of a fixed set of messages that a Linux post-package-install restart checker prints when there is nothing to do (kernel and microcode current, no services, containers, user sessions or VM guests needing a restart)? Answer with the repo-relative path (forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "src/vs/workbench/contrib/terminalContrib/chatAgentTools/browser/tools/consoleCompactor/consoleCompactor.ts",
+   "match": "exact_string",
+   "notes": "function isNeedrestartNoopSummaryLine at consoleCompactor.ts:3743, a switch on line.trim() over six literal messages; not exported; used at L3740 and L3760. rg -i needrestart over the repo: the only other file is chatAgentTools/browser/toolTerminalCreator.ts:168, a comment about apt prompts (near miss). Re-verified by searching for the message text ('no services need', 'no containers need'): single file, consoleCompactor.ts.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "isNeedrestartNoopSummaryLine",
+   "truth_symbol": "isNeedrestartNoopSummaryLine"
+  }
+ ]
+}

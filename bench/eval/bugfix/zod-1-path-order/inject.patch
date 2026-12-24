@@ -1,0 +1,11 @@
+--- a/packages/zod/src/v4/core/util.ts
++++ b/packages/zod/src/v4/core/util.ts
+@@ -977,7 +977,7 @@
+   // a loop, since spreading a long list into push() overflows the stack
+   for (const iss of issues) {
+     (iss as any).path ??= [];
+-    (iss as any).path.unshift(path);
++    (iss as any).path.push(path);
+     target.push(iss);
+   }
+ }
