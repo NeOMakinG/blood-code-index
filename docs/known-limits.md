@@ -61,3 +61,8 @@ fast and needs no grammar tables, but it is heuristic. Accepted limits:
 - Files and directories whose names are not valid UTF-8 are invisible to the walker
   (the standard library's directory listing omits them without an error), so they are
   never indexed and "index matches the tree" does not cover them.
+- Races against a hostile local writer are out of scope: a file swapped for another of the
+  same length and restored inside the few microseconds between reading it and re-checking
+  its metadata, or `.bci` replaced by a symlink after it was validated, can still fool
+  `bci index`. Ordinary concurrent edits are handled (tested). Do not run `bci` as a
+  privileged user on a directory that untrusted users can write to.

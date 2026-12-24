@@ -167,6 +167,10 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc
         if rc != 0u8 { return rc }
     } else if cmd == "defs" {
         let dir: str = if args.len() > 1 { args[1] } else { "." }
+        if index_dir_state(dir) != 1u8 {
+            std.sys.Stdio.eprintln("bci: no index here; run `bci index` first")
+            return 1u8
+        }
         let ly = std.sys.Fs.with_lock(lock_path(dir), std.os.FlockMode.Shared) { load_layers(dir, true) }?
         if !ly.ok {
             std.sys.Stdio.eprintln("bci: no usable index; run `bci index --rebuild`")

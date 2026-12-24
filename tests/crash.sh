@@ -6,6 +6,12 @@ BCI=${1:?usage: crash.sh BCI_BINARY}
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fails=0
+fsize()    { wc -c < "$1" | tr -d ' '; }                       # portable (no GNU stat)
+trunc_to() {  # portable `truncate -s`: keep the first $2 bytes of file $1
+  local tmp="$1.tt"; cp "$1" "$tmp"
+  if [ "$2" -eq 0 ]; then : > "$1"; else head -c "$2" "$tmp" > "$1"; fi
+  rm -f "$tmp"
+}
 ok()   { echo "ok   $1"; }
 bad()  { echo "FAIL $1"; fails=$((fails + 1)); }
 
@@ -19,7 +25,8 @@ fresh() {
 }
 
 expect_find() { # name expected_line_count label
-  local n rc; n=$("$BCI" find "$1" "$T/r" 2>/dev/null | wc -l); rc=${PIPESTATUS[0]}
+  local n rc o; o=$("$BCI" find "$1" "$T/r" 2>/dev/null); rc=$?
+  if [ -z "$o" ]; then n=0; else n=$(printf '%s\n' "$o" | wc -l | tr -d " "); fi
   [ "$n" = "$2" ] && [ "$rc" = "0" ] && ok "$3" || bad "$3 (got $n lines rc=$rc, want $2 lines rc=0)"
 }
 
@@ -31,7 +38,7 @@ expect_refuse() { # label: query must fail with non-zero and print nothing on st
 
 # 1. truncated base: refuse, then rebuild
 fresh
-sz=$(stat -c %s "$T/r/.bci/base.bin")
+sz=$(fsize "$T/r/.bci/base.bin")
 head -c $((sz / 2)) "$T/r/.bci/base.bin" > "$T/r/.bci/x" && mv "$T/r/.bci/x" "$T/r/.bci/base.bin"
 expect_refuse "truncated base"
 "$BCI" index "$T/r" | grep -q "mode=full" && ok "truncated base rebuilt" || bad "truncated base not rebuilt"
@@ -40,11 +47,11 @@ expect_find alpha 1 "after rebuild find works"
 # 2. every truncation length of a small base is refused (never answered)
 fresh
 cp "$T/r/.bci/base.bin" "$T/full.bin"
-sz=$(stat -c %s "$T/full.bin")
+sz=$(fsize "$T/full.bin")
 step=1; [ "$sz" -gt 400 ] && step=$((sz / 200))
 cnt=0; badc=0
 for ((n = 0; n < sz; n += step)); do
-  head -c "$n" "$T/full.bin" > "$T/r/.bci/base.bin"
+  cp "$T/full.bin" "$T/r/.bci/base.bin"; trunc_to "$T/r/.bci/base.bin" "$n"
   out=$("$BCI" find alpha "$T/r" 2>/dev/null); rc=$?
   cnt=$((cnt + 1))
   if [ $rc -eq 0 ] || [ -n "$out" ]; then badc=$((badc + 1)); fi
@@ -133,7 +140,7 @@ for layer in base.bin delta-2.bin; do
   fresh
   if [ "$layer" = delta-2.bin ]; then echo 'fn zed() {}' >> "$T/r/src/b.py"; "$BCI" index "$T/r" src/b.py > /dev/null; fi
   cp "$T/r/.bci/$layer" "$T/pristine"
-  sz=$(stat -c %s "$T/pristine")
+  sz=$(fsize "$T/pristine")
   want_a=$("$BCI" find alpha "$T/r" 2>/dev/null); want_r=$("$BCI" refs filler_77 "$T/r" 2>/dev/null)
   step=$((sz / 150)); [ $step -lt 1 ] && step=1
   nbad=0; nref=0; ntot=0
@@ -207,7 +214,7 @@ wait
 fresh
 echo 'fn only_in_delta() {}' >> "$T/r/src/a.rs"; "$BCI" index "$T/r" src/a.rs > /dev/null
 cp "$T/r/.bci/delta-2.bin" "$T/pristine"
-sz=$(stat -c %s "$T/pristine"); nbad=0; nref=0
+sz=$(fsize "$T/pristine"); nbad=0; nref=0
 want=$("$BCI" find only_in_delta "$T/r" 2>/dev/null)
 [ -n "$want" ] || bad "delta-only symbol not found before corruption"
 for ((off = 0; off < sz; off++)); do
@@ -223,7 +230,7 @@ cp "$T/pristine" "$T/r/.bci/delta-2.bin"
 
 # 16. damage in a base segment / name table is refused by queries and repaired by `index --rebuild`
 fresh
-sz=$(stat -c %s "$T/r/.bci/base.bin")
+sz=$(fsize "$T/r/.bci/base.bin")
 for off in 600 $((sz / 2)) $((sz - 40)); do
   cp "$T/r/.bci/base.bin" "$T/pristine"
   printf '\xA5\xA5\xA5\xA5' | dd of="$T/r/.bci/base.bin" bs=1 seek=$off conv=notrunc 2>/dev/null
@@ -276,11 +283,11 @@ racebad=0
 w=$!
 while kill -0 $w 2>/dev/null; do
   out=$("$BCI" find survivor "$T/r" 2>/dev/null); rc=$?
-  if [ $rc -eq 0 ]; then [ "$(echo "$out" | wc -l)" = "1" ] && [ -n "$out" ] || racebad=$((racebad + 1))
+  if [ $rc -eq 0 ]; then [ "$(echo "$out" | wc -l | tr -d " ")" = "1" ] && [ -n "$out" ] || racebad=$((racebad + 1))
   elif [ $rc -ne 1 ]; then racebad=$((racebad + 1)); fi
 done
 wait
-nfinal=$("$BCI" find survivor "$T/r" 2>/dev/null | wc -l)
+nfinal=$("$BCI" find survivor "$T/r" 2>/dev/null | wc -l | tr -d " ")
 [ $racebad -eq 0 ] && [ "$nfinal" = "1" ] && ok "delta-only symbol visible throughout compactions" || bad "$racebad wrong answers (final hits $nfinal)"
 
 # 19. freshness: a symbol added to a NEW file and to an EDITED file is either found or the empty
@@ -299,15 +306,15 @@ out=$("$BCI" find nosuchsymbol "$T/r" 2>&1); case "$out" in *"index matches the 
 
 # 20. torn files: zero-filled tail, zero-filled middle, and truncation by 1..8 bytes are all refused
 fresh
-cp "$T/r/.bci/base.bin" "$T/pristine"; sz=$(stat -c %s "$T/pristine")
+cp "$T/r/.bci/base.bin" "$T/pristine"; sz=$(fsize "$T/pristine")
 torn=0; total=0
 for mode in tail mid trunc1 trunc8; do
   cp "$T/pristine" "$T/r/.bci/base.bin"
   case $mode in
     tail)   dd if=/dev/zero of="$T/r/.bci/base.bin" bs=1 seek=$((sz - 4096)) count=4096 conv=notrunc 2>/dev/null ;;
     mid)    dd if=/dev/zero of="$T/r/.bci/base.bin" bs=1 seek=$((sz / 2)) count=4096 conv=notrunc 2>/dev/null ;;
-    trunc1) truncate -s $((sz - 1)) "$T/r/.bci/base.bin" ;;
-    trunc8) truncate -s $((sz - 8)) "$T/r/.bci/base.bin" ;;
+    trunc1) trunc_to "$T/r/.bci/base.bin" $((sz - 1)) ;;
+    trunc8) trunc_to "$T/r/.bci/base.bin" $((sz - 8)) ;;
   esac
   total=$((total + 1))
   out=$("$BCI" find alpha "$T/r" 2>/dev/null); rc=$?
@@ -341,7 +348,14 @@ mkdir -p "$T/victim"; printf 'precious' > "$T/victim/base.bin"; printf 'precious
 rm -rf "$T/r/.bci"; ln -s "$T/victim" "$T/r/.bci"
 "$BCI" index "$T/r" > /dev/null 2>&1; rc=$?
 [ $rc -ne 0 ] && [ "$(cat "$T/victim/base.bin")" = "precious" ] && [ -e "$T/victim/delta-2.bin" ] && ok ".bci symlink refused, target untouched" || bad ".bci symlink followed (rc=$rc)"
-"$BCI" find alpha "$T/r" > /dev/null 2>&1; [ $? -eq 1 ] && ok "query refuses a .bci symlink" || bad "query followed .bci symlink"
+rm "$T/r/.bci"
+# point .bci at a VALID index of another tree: only the symlink guard can stop the answer
+mkdir -p "$T/other/src"; printf 'fn theirs() {}\n' > "$T/other/src/b.rs"; "$BCI" index "$T/other" > /dev/null
+ln -s "$T/other/.bci" "$T/r/.bci"
+out=$("$BCI" find theirs "$T/r" 2>/dev/null); rc=$?
+[ $rc -eq 1 ] && [ -z "$out" ] && ok "query refuses a .bci symlink to a valid index" || bad "query followed .bci symlink (rc=$rc out=$out)"
+out=$("$BCI" defs "$T/r" 2>/dev/null); rc=$?
+[ $rc -eq 1 ] && [ -z "$out" ] && ok "defs refuses a .bci symlink to a valid index" || bad "defs followed .bci symlink (rc=$rc out=$out)"
 rm "$T/r/.bci"
 
 echo "failures: $fails"
