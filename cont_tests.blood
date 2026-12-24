@@ -1,0 +1,198 @@
+namespace bci
+
+priv fn seg_of(text: str) -> Vec<u8> {
+    let src = std.bytes.of_str(text)
+    let sc = Scan.new()
+    scan_source(LANG_RS, src.view_of(), mut sc)
+    let out = std.bytes.Bytes.new()
+    let sg = SegScratch.new()
+    let _ = build_segment(src.view_of(), sc, mut out, mut sg)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Container with files a.rs (defines foo) and b.rs (tombstone when `tomb`).
+priv fn two_files(delta: bool, gen: u32, tomb: bool) -> Vec<u8> {
+    let s1 = seg_of("fn foo() {}\n")
+    let segs = std.bytes.Bytes.new()
+    segs.push_bytes(s1.view_of())
+    let rows: Vec<Entry> = []
+    rows.push(Entry { path: "a.rs", mtime: 5i64, size: 12u64, lang: LANG_RS, seg_off: 0u64, seg_len: s1.len() })
+    if tomb {
+        rows.push(Entry { path: "b.rs", mtime: 0i64, size: 0u64, lang: LANG_NONE, seg_off: 0u64, seg_len: 0u64 })
+    }
+    let out = cont_write(rows, segs.view_of(), delta, gen, 77u32)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "container round trip" {
+    let c = two_files(false, 3u32, true)
+    let v = c.view_of()
+    assert cont_valid(v)
+    assert !cont_is_delta(v)
+    assert cont_gen(v) == 3u32
+    assert cont_nfiles(v) == 2
+    assert cont_path(v, 0) == "a.rs"
+    assert cont_path(v, 1) == "b.rs"
+    assert cont_mtime(v, 0) == 5i64
+    assert cont_size(v, 0) == 12
+    assert seg_ok(cont_seg(v, 0))
+    assert cont_seg(v, 1).len() == 0
+}
+
+test "delta flag and generation" {
+    let c = two_files(true, 7u32, false)
+    assert cont_valid(c.view_of())
+    assert cont_is_delta(c.view_of())
+    assert cont_gen(c.view_of()) == 7u32
+}
+
+test "every truncation of a container is rejected" {
+    let c = two_files(false, 1u32, true)
+    for n in 0..c.len() {
+        assert !cont_valid(c.view_of()[0..n])
+    }
+}
+
+test "wrong magic and old version are rejected" {
+    let c = two_files(false, 1u32, false)
+    let bad = c.clone()
+    bad[0] = 0x31u8
+    assert !cont_valid(bad.view_of())
+    let old = c.clone()
+    old[4] = 1u8
+    assert !cont_valid(old.view_of())
+}
+
+test "garbage of every small size is rejected" {
+    for n in 0..200 {
+        let g: Vec<u8> = []
+        for i in 0..n { g.push((i * 37 + 11).to_u8()) }
+        assert !cont_valid(g.view_of())
+    }
+}
+
+test "effective: delta overrides base and tombstone removes" {
+    let base = two_files(false, 1u32, false)
+    // delta: tombstone for a.rs, new b.rs
+    let sb = seg_of("fn bar() {}\n")
+    let segs = std.bytes.Bytes.new()
+    segs.push_bytes(sb.view_of())
+    let rows: Vec<Entry> = []
+    rows.push(Entry { path: "a.rs", mtime: 0i64, size: 0u64, lang: LANG_NONE, seg_off: 0u64, seg_len: 0u64 })
+    rows.push(Entry { path: "b.rs", mtime: 9i64, size: 1u64, lang: LANG_RS, seg_off: 0u64, seg_len: sb.len() })
+    let d = cont_write(rows, segs.view_of(), true, 2u32, 77u32)
+    let deltas: Vec<Vec<u8>> = []
+    deltas.push(std.bytes.Bytes.into_vec(move d))
+    let eff = effective(base.view_of(), deltas)
+    assert eff.len() == 1
+    let v = layer_view(base.view_of(), deltas, eff[0].src)
+    assert cont_path(v, eff[0].idx.to_u64()) == "b.rs"
+    let none = effective(base.view_of(), [])
+    assert none.len() == 1
+}
+
+priv fn fully_ok(c: [u8]) -> bool {
+    cont_valid(c) && cont_segs_ok(c) && (cont_is_delta(c) || tab_blocks_ok(c))
+}
+
+test "every single byte change in a base or delta is detected" {
+    for delta in [false, true] {
+        let c = two_files(delta, 2u32, true)
+        assert fully_ok(c.view_of())
+        for i in 0..c.len() {
+            let bad = c.clone()
+            bad[i] = bad[i] ^ 0x5Au8
+            assert !fully_ok(bad.view_of())
+        }
+    }
+}
+
+test "name table: candidates are exact, unique and flag-aware" {
+    let c = two_files(false, 1u32, false)
+    let bad: bool = false
+    let d = tab_candidates(c.view_of(), "foo", true, mut bad)
+    assert !bad
+    assert d.len() == 1 && d[0] == 0u32
+    assert tab_candidates(c.view_of(), "nosuchname", true, mut bad).len() == 0
+}
+
+test "colliding names in one file give one candidate" {
+    // costarring and liquid share an FNV-1a 32-bit hash
+    assert name_hash("costarring") == name_hash("liquid")
+    let s = seg_of("fn costarring() {}\nfn liquid() {}\n")
+    let segs = std.bytes.Bytes.new()
+    segs.push_bytes(s.view_of())
+    let rows: Vec<Entry> = [Entry { path: "a.rs", mtime: 1i64, size: 1u64, lang: LANG_RS, seg_off: 0u64, seg_len: s.len() }]
+    let c = std.bytes.Bytes.into_vec(move cont_write(rows, segs.view_of(), false, 1u32, 5u32))
+    let bad: bool = false
+    assert tab_candidates(c.view_of(), "liquid", false, mut bad).len() == 1
+    assert tab_candidates(c.view_of(), "liquid", true, mut bad).len() == 1
+}
+
+test "name table spanning several blocks finds every name" {
+    let src: str = ""
+    for i in 0..2500 { src.push("fn f"); std.text.push_u64(mut src, i); src.push("() {}\n") }
+    let s = seg_of(src)
+    let segs = std.bytes.Bytes.new()
+    segs.push_bytes(s.view_of())
+    let rows: Vec<Entry> = [Entry { path: "a.rs", mtime: 1i64, size: 1u64, lang: LANG_RS, seg_off: 0u64, seg_len: s.len() }]
+    let c = std.bytes.Bytes.into_vec(move cont_write(rows, segs.view_of(), false, 1u32, 5u32))
+    assert fully_ok(c.view_of())
+    assert tab_count_for_test(c.view_of()) >= 2500
+    for i in 0..2500 {
+        let nm: str = "f"
+        std.text.push_u64(mut nm, i)
+        let bad: bool = false
+        let r = tab_candidates(c.view_of(), nm, true, mut bad)
+        assert !bad
+        assert r.len() == 1
+    }
+}
+
+priv fn tab_count_for_test(b: [u8]) -> u64 { rd32(b, b.len() - 12).to_u64() }
+
+test "path normalisation" {
+    assert normalize_rel("src/a.rs") is .Some(p) && p == "src/a.rs"
+    assert normalize_rel("./src//a.rs") is .Some(p) && p == "src/a.rs"
+    assert normalize_rel("../a.rs") is .None
+    assert normalize_rel("src/../a.rs") is .None
+    assert normalize_rel("/etc/x.rs") is .None
+    assert normalize_rel("node_modules/x/a.js") is .None
+    assert normalize_rel(".git/x.rs") is .None
+    assert normalize_rel("") is .None
+    assert normalize_rel(".hidden.rs") is .Some(p) && p == ".hidden.rs"
+}
+
+test "segment validation rejects out-of-range definition names" {
+    let s = seg_of("fn foo() {}\n")
+    let dbase: u64 = 16 + seg_nnames(s.view_of()) * 8 + 4
+    let bad = s.clone()
+    bad[dbase] = 0xFFu8
+    bad[dbase + 1] = 0xFFu8
+    assert !seg_ok(bad.view_of())
+}
+
+test "segment truncations and bit flips never crash accessors" {
+    let s = seg_of("fn foo() { foo(); bar() }\nstruct S;\n")
+    assert seg_ok(s.view_of())
+    for n in 0..s.len() {
+        let g = s.view_of()[0..n]
+        if seg_ok(g) {
+            for k in 0..seg_ndefs(g) { let _ = seg_def(g, k) }
+            let l: Vec<u32> = []
+            if seg_find(g, "foo") is .Some(i) { seg_refs(g, i, mut l) }
+        }
+    }
+    for i in 0..s.len() {
+        for x in [0x01u8, 0x80u8, 0xFFu8] {
+            let f = s.clone()
+            f[i] = f[i] ^ x
+            let g = f.view_of()
+            if seg_ok(g) {
+                for k in 0..seg_ndefs(g) { let _ = seg_def(g, k) }
+                let l: Vec<u32> = []
+                if seg_find(g, "foo") is .Some(j) { seg_refs(g, j, mut l) }
+            }
+        }
+    }
+}

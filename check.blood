@@ -1,0 +1,39 @@
+/// Scanner self-check: appends a sentinel definition to a file and requires the scanner to find it
+/// on the expected line. A miss means the scanner lost its place somewhere in that file.
+namespace bci
+
+priv fn sentinel_for(lang: u8) -> str {
+    if lang == LANG_JS { "function zzsentinelzz() {}" } else if lang == LANG_PY { "def zzsentinelzz(): pass" } else if lang == LANG_GO { "func zzsentinelzz() {}" } else { "fn zzsentinelzz() {}" }
+}
+
+pub fn sentinel_ok(lang: u8, src: [u8], mut sc: Scan) -> bool {
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes(src)
+    buf.push_str("\n")
+    let nl: u64 = 0
+    for b in buf.view_of() { if b == 10u8 { nl += 1 } }
+    let line: u32 = (nl + 1).to_u32()
+    buf.push_str(sentinel_for(lang))
+    buf.push_str("\n")
+    sc.clear()
+    scan_source(lang, buf.view_of(), mut sc)
+    if sc.defs.len() == 0 { return false }
+    let d = sc.defs[sc.defs.len() - 1]
+    d.line == line && d.e - d.s == 12u32 && buf.view_of()[d.s.to_u64()..d.e.to_u64()] == b"zzsentinelzz"
+}
+
+/// Runs `sentinel_ok` over every supported file under `root`. Counts per language tag go to
+/// `files_by_lang` / `miss_by_lang` and missed paths to `missed`.
+pub fn selfcheck_dir(root: str, mut files_by_lang: Vec<u64>, mut miss_by_lang: Vec<u64>, mut missed: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let skipped: u64 = 0
+    let files = list_files(root, mut skipped)?
+    let sc = Scan.new()
+    for f in files {
+        let src = std.sys.Fs.read(std.path.join(root, f.path)) catch { std.sys.IoError { .. } => continue }
+        files_by_lang[f.lang.to_u64()] += 1
+        if !sentinel_ok(f.lang, src.view_of(), mut sc) {
+            miss_by_lang[f.lang.to_u64()] += 1
+            missed.push(f.path.clone())
+        }
+    }
+}

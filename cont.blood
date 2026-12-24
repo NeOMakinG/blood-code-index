@@ -1,0 +1,282 @@
+/// Index container: a directory of per-file segments. A base container holds every file; a delta
+/// container holds only changed files plus tombstones (entries with an empty segment) and is laid
+/// over the base at read time.
+///
+/// Layout (u32 little-endian words): header of 10 words
+///   magic "BCI2", version, nfiles, dir_off, paths_off, segs_off, total_len, kind, epoch, head_csum
+/// then `nfiles` directory entries of 10 words, sorted by path:
+///   path_off, path_len, mtime_lo, mtime_hi, size_lo, size_hi, lang, seg_off, seg_len, seg_csum
+/// then the path blob, then the segments. Offsets in entries are relative to their blob.
+/// `kind` is `generation * 2 + is_delta`; a delta is valid only for generation base + 1, +2, ...
+/// and only with the same `epoch` as its base (a rebuilt base gets a new epoch, so deltas left over
+/// from an older build can never attach to it). `head_csum` covers header words 0..8, the directory
+/// and the path blob. Every segment carries its own checksum, verified when it is read.
+///
+/// A base additionally ends with a name table: sorted 8-byte pairs (file | def flag << 31, name hash),
+/// split into blocks of TB pairs, then one (first hash, checksum) pair per block, then a trailer of
+/// (pair count, block-index checksum, magic). A query binary-searches the block index and verifies
+/// only the blocks it reads. Checksums are 32-bit word-wise FNV: they catch torn or damaged files,
+/// not adversaries.
+namespace bci
+
+pub const CMAGIC: u32 = 0x32494342u32
+pub const CVERSION: u32 = 4u32
+pub const CHDR: u64 = 40
+pub const CENT: u64 = 40
+pub const TB: u64 = 1024
+pub const MAX_CONT: u64 = 2147483647u64
+pub const MAX_GEN: u32 = 1000000000u32
+pub const GMAGIC: u32 = 0x52494447u32
+
+pub struct Entry { path: str, mtime: i64, size: u64, lang: u8, seg_off: u64, seg_len: u64 }
+
+/// Word-wise checksum of `b[from..to]` (trailing bytes folded one at a time).
+pub fn csum(b: [u8], from: u64, to: u64) -> u32 {
+    let h: u64 = 2166136261u64
+    let i: u64 = from
+    while i + 4 <= to {
+        h = ((h ^ rd32(b, i).to_u64()) * 16777619u64) % 4294967296u64
+        h = (h ^ (h / 65536u64)) % 4294967296u64
+        i += 4
+    }
+    while i < to {
+        h = ((h ^ b[i].to_u64()) * 16777619u64) % 4294967296u64
+        i += 1
+    }
+    h.to_u32()
+}
+
+priv fn head_csum(b: [u8], paths_end: u64) -> u32 {
+    let a: u32 = csum(b, 0, 36)
+    let c: u32 = csum(b, CHDR, paths_end)
+    ((a.to_u64() * 31u64 + c.to_u64() + paths_end) % 4294967296u64).to_u32()
+}
+
+pub fn cont_is_delta(b: [u8]) -> bool { rd32(b, 28) % 2u32 == 1u32 }
+pub fn cont_gen(b: [u8]) -> u32 { rd32(b, 28) / 2u32 }
+pub fn cont_epoch(b: [u8]) -> u32 { rd32(b, 32) }
+pub fn cont_nfiles(b: [u8]) -> u64 { rd32(b, 8).to_u64() }
+
+priv fn blocks_of(cnt: u64) -> u64 { (cnt + TB - 1) / TB }
+
+/// True when `b` is a complete, undamaged container header: magic, version, section order,
+/// header/directory/path checksum, and (for a base) the name-table framing.
+pub fn cont_valid(b: [u8]) -> bool {
+    if b.len() < CHDR || b.len() > MAX_CONT { return false }
+    if rd32(b, 0) != CMAGIC || rd32(b, 4) != CVERSION { return false }
+    let n: u64 = rd32(b, 8).to_u64()
+    let dir: u64 = rd32(b, 12).to_u64()
+    let paths: u64 = rd32(b, 16).to_u64()
+    let segs: u64 = rd32(b, 20).to_u64()
+    let total: u64 = rd32(b, 24).to_u64()
+    if !(dir == CHDR && dir + n * CENT == paths && paths <= segs && segs <= total && total <= b.len()) { return false }
+    if cont_gen(b) > MAX_GEN { return false }
+    if head_csum(b, segs) != rd32(b, 36) { return false }
+    if cont_is_delta(b) { return total == b.len() }
+    if b.len() < total + 12 || rd32(b, b.len() - 4) != GMAGIC { return false }
+    let cnt: u64 = rd32(b, b.len() - 12).to_u64()
+    let nb: u64 = blocks_of(cnt)
+    if total + cnt * 8 + nb * 8 + 12 != b.len() { return false }
+    let idx: u64 = total + cnt * 8
+    csum(b, idx, idx + nb * 8) == rd32(b, b.len() - 8)
+}
+
+/// 32-bit FNV-1a of a symbol name.
+pub fn name_hash(s: str) -> u32 {
+    let h: u64 = 2166136261u64
+    for k in 0..s.len() {
+        h = ((h ^ s.byte(k).to_u64()) * 16777619u64) % 4294967296u64
+    }
+    h.to_u32()
+}
+
+priv fn ent_off(i: u64) -> u64 { CHDR + i * CENT }
+
+/// Path of entry `i` ("" when its range is outside the path blob; such a header fails `cont_valid`'s
+/// checksum anyway).
+pub fn cont_path(b: [u8], i: u64) -> str {
+    let o: u64 = ent_off(i)
+    let po: u64 = rd32(b, o).to_u64()
+    let pl: u64 = rd32(b, o + 4).to_u64()
+    let base: u64 = rd32(b, 16).to_u64()
+    let lim: u64 = rd32(b, 20).to_u64()
+    if base + po + pl > lim { return "" }
+    std.text.from_utf8_slice(b[base + po..base + po + pl]) catch { std.Malformed { .. } => "" }
+}
+
+pub fn cont_mtime(b: [u8], i: u64) -> i64 {
+    let o: u64 = ent_off(i)
+    (rd32(b, o + 8).to_u64() + rd32(b, o + 12).to_u64() * 4294967296u64).to_i64()
+}
+
+pub fn cont_size(b: [u8], i: u64) -> u64 {
+    let o: u64 = ent_off(i)
+    rd32(b, o + 16).to_u64() + rd32(b, o + 20).to_u64() * 4294967296u64
+}
+
+pub fn cont_lang(b: [u8], i: u64) -> u8 { rd32(b, ent_off(i) + 24).to_u8() }
+
+/// Raw segment length of entry `i`; 0 means tombstone (a deleted file in a delta).
+pub fn cont_seglen(b: [u8], i: u64) -> u64 { rd32(b, ent_off(i) + 32).to_u64() }
+
+/// Segment bytes of entry `i`. Empty for a tombstone, and also for a damaged segment (range, checksum
+/// or structure wrong): callers tell the two apart with `cont_seglen`.
+pub fn cont_seg(b: [u8], i: u64) -> [u8] {
+    let o: u64 = ent_off(i)
+    let so: u64 = rd32(b, o + 28).to_u64()
+    let sl: u64 = rd32(b, o + 32).to_u64()
+    let base: u64 = rd32(b, 20).to_u64()
+    let total: u64 = rd32(b, 24).to_u64()
+    if sl == 0 || base + so + sl > total { return b[0..0] }
+    if csum(b, base + so, base + so + sl) != rd32(b, o + 36) { return b[0..0] }
+    let g = b[base + so..base + so + sl]
+    if seg_ok(g) { g } else { b[0..0] }
+}
+
+/// True when every segment of the container verifies (tombstones are fine).
+pub fn cont_segs_ok(b: [u8]) -> bool {
+    for i in 0..cont_nfiles(b) {
+        if cont_seglen(b, i) > 0 && cont_seg(b, i).len() == 0 { return false }
+    }
+    true
+}
+
+/// True when every block of a base's name table verifies.
+pub fn tab_blocks_ok(b: [u8]) -> bool {
+    let total: u64 = rd32(b, 24).to_u64()
+    let cnt: u64 = rd32(b, b.len() - 12).to_u64()
+    let idx: u64 = total + cnt * 8
+    for blk in 0..blocks_of(cnt) {
+        let from: u64 = total + blk * TB * 8
+        let to: u64 = if (blk + 1) * TB > cnt { total + cnt * 8 } else { from + TB * 8 }
+        if csum(b, from, to) != rd32(b, idx + blk * 8 + 4) { return false }
+    }
+    true
+}
+
+/// Candidate file indexes of a base whose segment may contain `name` (hash match; the caller verifies
+/// with `seg_find`). Sets `bad` when a table block it needed fails its checksum. Sorted, unique.
+pub fn tab_candidates(b: [u8], name: str, want_defs: bool, mut bad: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let total: u64 = rd32(b, 24).to_u64()
+    let cnt: u64 = rd32(b, b.len() - 12).to_u64()
+    let nb: u64 = blocks_of(cnt)
+    let idx: u64 = total + cnt * 8
+    let h: u32 = name_hash(name)
+    // first block whose first hash is >= h; the run of h may begin in the block before it
+    let lo: u64 = 0
+    let hi: u64 = nb
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2
+        if rd32(b, idx + mid * 8) < h { lo = mid + 1 } else { hi = mid }
+    }
+    let blk: u64 = if lo == 0 { 0 } else { lo - 1 }
+    let first: bool = true
+    while blk < nb && (first || rd32(b, idx + blk * 8) <= h) {
+        first = false
+        let from: u64 = total + blk * TB * 8
+        let to: u64 = if (blk + 1) * TB > cnt { total + cnt * 8 } else { from + TB * 8 }
+        if csum(b, from, to) != rd32(b, idx + blk * 8 + 4) { bad = true; return out }
+        let p: u64 = from
+        while p < to {
+            let ph: u32 = rd32(b, p + 4)
+            if ph == h {
+                let w: u32 = rd32(b, p)
+                let f: u32 = w % 2147483648u32
+                if f.to_u64() < cont_nfiles(b) && (!want_defs || w >= 2147483648u32) { out.push(f) }
+            }
+            p += 8
+        }
+        blk += 1
+    }
+    out.sort()
+    let uniq: Vec<u32> = []
+    for f in out { if uniq.len() == 0 || uniq[uniq.len() - 1] != f { uniq.push(f) } }
+    uniq
+}
+
+/// Assembles a container from `entries` (sorted by path, `seg_off` relative to `segs`) and `segs`.
+pub fn cont_write(entries: Vec<Entry>, segs: [u8], delta: bool, gen: u32, epoch: u32) -> std.bytes.Bytes {
+    let n: u64 = entries.len()
+    let paths = std.bytes.Bytes.new()
+    let dir = std.bytes.Bytes.with_capacity(n * CENT)
+    for e in entries {
+        dir.push_u32_le(paths.len().to_u32())
+        dir.push_u32_le(e.path.len().to_u32())
+        paths.push_str(e.path)
+        let m: u64 = e.mtime.to_u64()
+        dir.push_u32_le((m % 4294967296u64).to_u32())
+        dir.push_u32_le((m / 4294967296u64).to_u32())
+        dir.push_u32_le((e.size % 4294967296u64).to_u32())
+        dir.push_u32_le((e.size / 4294967296u64).to_u32())
+        dir.push_u32_le(e.lang.to_u32())
+        dir.push_u32_le(e.seg_off.to_u32())
+        dir.push_u32_le(e.seg_len.to_u32())
+        let sum: u32 = if e.seg_len > 0 { csum(segs, e.seg_off, e.seg_off + e.seg_len) } else { 0u32 }
+        dir.push_u32_le(sum)
+    }
+    let paths_off: u64 = CHDR + n * CENT
+    let segs_off: u64 = paths_off + paths.len()
+    let total: u64 = segs_off + segs.len()
+    let pre = std.bytes.Bytes.with_capacity(segs_off)
+    pre.push_u32_le(CMAGIC)
+    pre.push_u32_le(CVERSION)
+    pre.push_u32_le(n.to_u32())
+    pre.push_u32_le(CHDR.to_u32())
+    pre.push_u32_le(paths_off.to_u32())
+    pre.push_u32_le(segs_off.to_u32())
+    pre.push_u32_le(total.to_u32())
+    pre.push_u32_le(gen * 2u32 + (if delta { 1u32 } else { 0u32 }))
+    pre.push_u32_le(epoch)
+    pre.push_u32_le(0u32)
+    pre.push_bytes(dir.view_of())
+    pre.push_bytes(paths.view_of())
+    // header checksum covers header words 0..8, the directory and the paths; word 9 is patched in
+    let hc: u32 = head_csum(pre.view_of(), segs_off)
+    let fixed = std.bytes.Bytes.with_capacity(total + 64)
+    fixed.push_bytes(pre.view_of()[0..36])
+    fixed.push_u32_le(hc)
+    fixed.push_bytes(pre.view_of()[40..pre.len()])
+    fixed.push_bytes(segs)
+    if !delta {
+        let pairs: Vec<u64> = []
+        let ei: u64 = 0
+        for e in entries {
+            if e.seg_len > 0 && e.seg_off + e.seg_len <= segs.len() {
+                let g = segs[e.seg_off..e.seg_off + e.seg_len]
+                let isdef: Vec<bool> = []
+                for k in 0..seg_nnames(g) { isdef.push(false) }
+                for k in 0..seg_ndefs(g) {
+                    let ix: u64 = seg_def(g, k).1.to_u64()
+                    if ix < isdef.len() { isdef[ix] = true }
+                }
+                for k in 0..seg_nnames(g) {
+                    let flag: u64 = if isdef[k] { 2147483648u64 } else { 0u64 }
+                    pairs.push(name_hash(seg_name(g, k)).to_u64() * 4294967296u64 + ei + flag)
+                }
+            }
+            ei += 1
+        }
+        pairs.sort()
+        for p in pairs {
+            fixed.push_u32_le((p % 4294967296u64).to_u32())
+            fixed.push_u32_le((p / 4294967296u64).to_u32())
+        }
+        let cnt: u64 = pairs.len()
+        let tab_start: u64 = total
+        let bi = std.bytes.Bytes.new()
+        let blk: u64 = 0
+        while blk * TB < cnt {
+            let from: u64 = tab_start + blk * TB * 8
+            let to: u64 = if (blk + 1) * TB > cnt { tab_start + cnt * 8 } else { from + TB * 8 }
+            bi.push_u32_le((pairs[blk * TB] / 4294967296u64).to_u32())
+            bi.push_u32_le(csum(fixed.view_of(), from, to))
+            blk += 1
+        }
+        fixed.push_bytes(bi.view_of())
+        fixed.push_u32_le(cnt.to_u32())
+        fixed.push_u32_le(csum(bi.view_of(), 0, bi.len()))
+        fixed.push_u32_le(GMAGIC)
+    }
+    fixed
+}

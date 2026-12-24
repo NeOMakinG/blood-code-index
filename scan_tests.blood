@@ -69,17 +69,31 @@ test "lang_of by extension" {
     assert lang_of("a.txt") == LANG_NONE
 }
 
-test "index find and refs" {
-    let ix = Index.new()
-    let src = std.bytes.of_str("fn foo() {}\nfn bar() { foo() }\n")
+priv fn one_seg(lang: u8, text: str) -> std.bytes.Bytes {
+    let src = std.bytes.of_str(text)
     let sc = Scan.new()
-    scan_source(LANG_RS, src.view_of(), mut sc)
-    ix.add_file("a.rs", src.view_of(), sc)
-    assert ix.defs.len() == 2
-    let id = ix.names.lookup("foo") ?? 999u32
-    let hits: u64 = 0
-    for k in 0..ix.ref_name.len() { if ix.ref_name[k] == id { hits += 1 } }
-    assert hits == 2
+    scan_source(lang, src.view_of(), mut sc)
+    let out = std.bytes.Bytes.new()
+    let sg = SegScratch.new()
+    let _ = build_segment(src.view_of(), sc, mut out, mut sg)
+    out
+}
+
+priv fn ref_lines(g: [u8], name: str) -> Vec<u32> {
+    let lines: Vec<u32> = []
+    if seg_find(g, name) is .Some(i) { seg_refs(g, i, mut lines) }
+    lines
+}
+
+test "segment find and refs" {
+    let b = one_seg(LANG_RS, "fn foo() {}\nfn bar() { foo() }\n")
+    let g = b.view_of()
+    assert seg_ok(g)
+    assert seg_ndefs(g) == 2
+    let l = ref_lines(g, "foo")
+    assert l.len() == 2
+    assert l[0] == 1u32 && l[1] == 2u32
+    assert ref_lines(g, "nope").len() == 0
 }
 
 test "js escaped backtick in template does not lose later defs" {
@@ -127,15 +141,8 @@ test "js export default class extends" {
 }
 
 test "refs deduplicated per line" {
-    let ix = Index.new()
-    let src = std.bytes.of_str("fn a() { foo(foo, foo) }\n")
-    let sc = Scan.new()
-    scan_source(LANG_RS, src.view_of(), mut sc)
-    ix.add_file("a.rs", src.view_of(), sc)
-    let id = ix.names.lookup("foo") ?? 999u32
-    let hits: u64 = 0
-    for k in 0..ix.ref_name.len() { if ix.ref_name[k] == id { hits += 1 } }
-    assert hits == 1
+    let b = one_seg(LANG_RS, "fn a() { foo(foo, foo) }\n")
+    assert ref_lines(b.view_of(), "foo").len() == 1
 }
 
 test "rust multi-line attribute keeps line numbers" {

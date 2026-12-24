@@ -4,100 +4,215 @@ priv fn lang_name(l: u8) -> str {
     if l == LANG_JS { "ts/js" } else if l == LANG_PY { "python" } else if l == LANG_RS { "rust" } else if l == LANG_GO { "go" } else { "blood" }
 }
 
-priv fn kind_name(k: u8) -> str {
-    if k == K_FUNC { "function" } else if k == K_CLASS { "class" } else if k == K_TYPE { "type" } else if k == K_VAR { "variable" } else if k == K_METHOD { "method" } else if k == K_MOD { "module" } else { "const" }
+pub fn kind_name(k: u32) -> str {
+    if k == K_FUNC.to_u32() { "function" } else if k == K_CLASS.to_u32() { "class" } else if k == K_TYPE.to_u32() { "type" } else if k == K_VAR.to_u32() { "variable" } else if k == K_METHOD.to_u32() { "method" } else if k == K_MOD.to_u32() { "module" } else { "const" }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+priv fn usage() -> str {
+    "usage: bci index [DIR] [FILE...] [--rebuild]   build or refresh the index (FILE... = only those root-relative paths; --rebuild = start over)\n       bci find NAME [DIR] [--fresh]        where NAME is defined\n       bci refs NAME [DIR] [--fresh]        where NAME is used (lexical)\n       bci defs [DIR]               dump every definition as TSV\n       bci selfcheck DIR            scanner desync check\n"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.os.Libc } {
     let args = std.os.args()
-    let r = try { run(args)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bci: cannot read directory"); 1u8 } }
+    let r = try { run(args)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bci: I/O error (missing or unreadable path)"); 1u8 } }
     r
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
-    if args.len() < 2 {
-        std.sys.Stdio.write_out(b"usage: bci index DIR | find DIR NAME | refs DIR NAME\n")?
+priv fn push_hit(mut out: std.bytes.Bytes, h: Hit, name: str, defs: bool) {
+    out.push_str(h.path)
+    out.push_str(":")
+    out.push_u64(h.line.to_u64())
+    if defs {
+        out.push_str(": ")
+        out.push_str(kind_name(h.kind))
+        out.push_str(" ")
+        out.push_str(name)
+    }
+    out.push_str("\n")
+}
+
+/// Maps the base index and answers a name query over base + deltas; fails when the index is
+/// missing, in an old format, or its deltas are inconsistent.
+priv fn run_query_locked(dir: str, name: str, defs: bool, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    let m = std.os.mmap_ro(base_path(dir)) catch { std.os.Errno { .. } => { std.sys.Stdio.eprintln("bci: no index here; run `bci index` first"); return 1u8 } }
+    let v = m.view_of()
+    let rc: u8 = 0u8
+    if !cont_valid(v) || cont_is_delta(v) {
+        std.sys.Stdio.eprintln("bci: index is corrupt or in an old format; run `bci index --rebuild`")
+        rc = 1u8
+    } else {
+        let ly = load_deltas(dir, cont_gen(v), cont_epoch(v))
+        if !ly.ok {
+            std.sys.Stdio.eprintln("bci: index deltas are inconsistent; run `bci index --rebuild`")
+            rc = 1u8
+        } else {
+            let stale: u64 = 0
+            let unsure: u64 = 0
+            let bad: bool = false
+            let hits = query_name(dir, v, ly.deltas, name, defs, mut stale, mut unsure, mut bad)
+            if bad {
+                std.sys.Stdio.eprintln("bci: index data is damaged; run `bci index --rebuild`")
+                rc = 1u8
+            } else {
+                for h in hits { push_hit(mut out, h, name, defs) }
+                if hits.len() == 0 {
+                    // An empty answer is only trustworthy if the index is current. Checked here, under
+                    // the same shared lock as the query, so no writer can slip in between.
+                    let b = behind(dir)
+                    let msg: str = "bci: no match"
+                    if b.ok && b.changed + b.added + b.removed > 0 {
+                        msg.push(" - but the index is STALE: ")
+                        std.text.push_u64(mut msg, b.added)
+                        msg.push(" new, ")
+                        std.text.push_u64(mut msg, b.changed)
+                        msg.push(" edited, ")
+                        std.text.push_u64(mut msg, b.removed)
+                        msg.push(" removed files since it was built; the name may exist there. Run `bci index` or add --fresh.")
+                    } else if b.ok && b.skipped > 0 {
+                        msg.push(" - but ")
+                        std.text.push_u64(mut msg, b.skipped)
+                        msg.push(" path(s) could not be examined (permissions?), so the index may be incomplete")
+                    } else if b.ok {
+                        msg.push(" (index matches the tree)")
+                    }
+                    std.sys.Stdio.eprintln(msg)
+                }
+                if unsure > 0 {
+                    let w: str = "bci: warning: "
+                    std.text.push_u64(mut w, unsure)
+                    w.push(" file(s) could not be read to verify them (permissions?); their indexed hits are shown as of the last index run")
+                    std.sys.Stdio.eprintln(w)
+                }
+            }
+        }
+    }
+    let _ = m.close() catch { std.os.Errno { .. } => () }
+    rc
+}
+
+/// Queries under a shared lock so a concurrent writer (which holds the lock exclusively while it
+/// replaces the base and removes deltas) can never be seen half-done.
+priv fn run_query(dir: str, name: str, defs: bool, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    if index_dir_state(dir) != 1u8 { std.sys.Stdio.eprintln("bci: no index here; run `bci index` first"); return 1u8 }
+    let probe = std.sys.Fs.lstat(base_path(dir)) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bci: no index here; run `bci index` first"); return 1u8 } }
+    let _ = probe
+    let tmp = std.bytes.Bytes.new()
+    let rc: u8 = std.sys.Fs.with_lock(lock_path(dir), std.os.FlockMode.Shared) { run_query_locked(dir, name, defs, mut tmp) }?
+    out.push_bytes(tmp.view_of())
+    rc
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    if args.len() < 1 {
+        std.sys.Stdio.write_out(std.bytes.of_str(usage()).view_of())?
         return 2u8
     }
     let cmd = args[0]
-    if cmd == "selfcheck" {
+    let out = std.bytes.Bytes.new()
+    if cmd == "index" {
+        // flags first, anywhere: `bci index [--rebuild] [DIR] [FILE...]`
+        let pos: Vec<str> = []
+        let force: bool = false
+        for i in 1..args.len() {
+            if args[i] == "--rebuild" { force = true }
+            else if args[i].starts_with("--") {
+                std.sys.Stdio.eprintln("bci: unknown option (see usage)")
+                return 2u8
+            } else { pos.push(args[i].clone()) }
+        }
+        let dir: str = if pos.len() > 0 { pos[0] } else { "." }
+        let only: Vec<str> = []
+        for i in 1..pos.len() { only.push(pos[i].clone()) }
+        let t0: u64 = std.perf.now_ns()
+        let st = update_index(dir, only, force)?
+        out.push_str("mode=")
+        out.push_str(st.mode)
+        out.push_str(" files=")
+        out.push_u64(st.files)
+        out.push_str(" changed=")
+        out.push_u64(st.changed)
+        out.push_str(" removed=")
+        out.push_u64(st.removed)
+        out.push_str(" reused=")
+        out.push_u64(st.reused)
+        out.push_str(" skipped=")
+        out.push_u64(st.skipped)
+        out.push_str(" written_bytes=")
+        out.push_u64(st.bytes)
+        out.push_str(" gen=")
+        out.push_u64(st.gen.to_u64())
+        out.push_str(" ms=")
+        out.push_u64((std.perf.now_ns() - t0) / 1000000u64)
+        out.push_str("\n")
+    } else if (cmd == "find" || cmd == "refs") && args.len() >= 2 {
+        // positional: NAME [DIR]; flag: --fresh (walk-update the index before answering)
+        let pos: Vec<str> = []
+        let fresh: bool = false
+        for i in 1..args.len() { if args[i] == "--fresh" { fresh = true } else { pos.push(args[i].clone()) } }
+        if pos.len() < 1 {
+            std.sys.Stdio.write_out(std.bytes.of_str(usage()).view_of())?
+            return 2u8
+        }
+        let dir: str = if pos.len() > 1 { pos[1] } else { "." }
+        if fresh {
+            let su = update_index(dir, [], false)?
+            if su.skipped > 0 {
+                let w: str = "bci: warning: "
+                std.text.push_u64(mut w, su.skipped)
+                w.push(" path(s) could not be examined while refreshing (permissions?)")
+                std.sys.Stdio.eprintln(w)
+            }
+        }
+        let rc = run_query(dir, pos[0], cmd == "find", mut out)?
+        if rc != 0u8 { return rc }
+    } else if cmd == "defs" {
+        let dir: str = if args.len() > 1 { args[1] } else { "." }
+        let ly = std.sys.Fs.with_lock(lock_path(dir), std.os.FlockMode.Shared) { load_layers(dir, true) }?
+        if !ly.ok {
+            std.sys.Stdio.eprintln("bci: no usable index; run `bci index --rebuild`")
+            return 1u8
+        }
+        let base = ly.base.view_of()
+        for f in effective(base, ly.deltas) {
+            let v = layer_view(base, ly.deltas, f.src)
+            let g = cont_seg(v, f.idx.to_u64())
+            let path: str = cont_path(v, f.idx.to_u64())
+            for k in 0..seg_ndefs(g) {
+                let d = seg_def(g, k)
+                out.push_str(path)
+                out.push_str("\t")
+                out.push_u64(d.2.to_u64())
+                out.push_str("\t")
+                out.push_str(seg_name(g, d.1.to_u64()))
+                out.push_str("\t")
+                out.push_str(kind_name(d.0))
+                out.push_str("\n")
+            }
+        }
+    } else if cmd == "selfcheck" && args.len() >= 2 {
         let files: Vec<u64> = [0, 0, 0, 0, 0, 0]
         let miss: Vec<u64> = [0, 0, 0, 0, 0, 0]
         let missed: Vec<str> = []
         selfcheck_dir(args[1], mut files, mut miss, mut missed)?
-        let o = std.bytes.Bytes.new()
         for l in 1..6 {
-            o.push_str(lang_name(l.to_u8()))
-            o.push_str(" files=")
-            o.push_u64(files[l])
-            o.push_str(" misses=")
-            o.push_u64(miss[l])
-            o.push_str("\n")
-        }
-        for p in missed {
-            o.push_str("MISS ")
-            o.push_str(p)
-            o.push_str("\n")
-        }
-        std.sys.Stdio.write_out(o.view_of())?
-        return 0u8
-    }
-    let ix = Index.new()
-    let n = index_dir(mut ix, args[1])?
-    let out = std.bytes.Bytes.new()
-    if cmd == "index" {
-        out.push_str("files=")
-        out.push_u64(n)
-        out.push_str(" defs=")
-        out.push_u64(ix.defs.len())
-        out.push_str(" refs=")
-        out.push_u64(ix.ref_name.len())
-        out.push_str(" skipped=")
-        out.push_u64(ix.skipped)
-        out.push_str(" names=")
-        out.push_u64(ix.name_list.len())
-        out.push_str("\n")
-    } else if cmd == "defs" {
-        for d in ix.defs {
-            out.push_str(ix.files[d.file.to_u64()])
-            out.push_str("\t")
-            out.push_u64(d.line.to_u64())
-            out.push_str("\t")
-            out.push_str(ix.name_list[d.name.to_u64()])
-            out.push_str("\t")
-            out.push_str(kind_name(d.kind))
+            out.push_str(lang_name(l.to_u8()))
+            out.push_str(" files=")
+            out.push_u64(files[l])
+            out.push_str(" misses=")
+            out.push_u64(miss[l])
             out.push_str("\n")
         }
-    } else if cmd == "find" && args.len() >= 3 {
-        let id = ix.names.lookup(args[2])
-        if id is .Some(nid) {
-            for d in ix.defs {
-                if d.name == nid {
-                    out.push_str(ix.files[d.file.to_u64()])
-                    out.push_str(":")
-                    out.push_u64(d.line.to_u64())
-                    out.push_str(": ")
-                    out.push_str(kind_name(d.kind))
-                    out.push_str(" ")
-                    out.push_str(args[2])
-                    out.push_str("\n")
-                }
-            }
+        for p in missed {
+            out.push_str("MISS ")
+            out.push_str(p)
+            out.push_str("\n")
         }
-    } else if cmd == "refs" && args.len() >= 3 {
-        let id = ix.names.lookup(args[2])
-        if id is .Some(nid) {
-            for k in 0..ix.ref_name.len() {
-                if ix.ref_name[k] == nid {
-                    out.push_str(ix.files[ix.ref_file[k].to_u64()])
-                    out.push_str(":")
-                    out.push_u64(ix.ref_line[k].to_u64())
-                    out.push_str("\n")
-                }
-            }
+        if missed.len() > 0 {
+            std.sys.Stdio.write_out(out.view_of())?
+            return 1u8
         }
     } else {
-        std.sys.Stdio.write_out(b"unknown command\n")?
+        std.sys.Stdio.write_out(std.bytes.of_str(usage()).view_of())?
         return 2u8
     }
     std.sys.Stdio.write_out(out.view_of())?
