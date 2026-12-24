@@ -1,6 +1,7 @@
 # ADR 0001: Scope and differentiation
 
-Status: accepted (2026-12-24)
+Status: superseded by [ADR 0002](0002-competitors-and-value-gate.md) (2026-12-24). The incumbent
+table and the "gap" statement below missed the closest competitors and are wrong as written.
 
 ## Problem
 Coding agents burn turns and tokens locating code. Existing answers are either
