@@ -1,0 +1,72 @@
+{
+ "version": 1,
+ "tests_policy": "locate: n/a; refs and callers: test files excluded in every question (stated in question text).",
+ "grading": {
+  "set": "F1 on set of strings; correct iff F1==1.0 when |truth|<=6 else F1>=0.9",
+  "exact_string": "equal after whitespace trim"
+ },
+ "tasks": [
+  {
+   "id": "zod-5-locate",
+   "repo": "zod",
+   "kind": "locate",
+   "question": "Repository: {REPO} (TypeScript). Which file defines the small non-exported class that holds a getter thunk and a result slot, runs the thunk the first time its `value` accessor is read, stores the result, and then clears the thunk so it is never run again? (Look in the zod package sources; ignore benchmark scripts, docs and the legacy v3 sources.) Answer with the repo-relative path of the one file that defines it (path relative to the repository root, forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "packages/zod/src/v4/core/util.ts",
+   "match": "exact_string",
+   "notes": "class Cached<T> declared only at packages/zod/src/v4/core/util.ts:304 (rg 'class Cached\\b' over repo minus node_modules: one hit; rg '\\bCached\\b' *.ts gives 2 hits, both in util.ts: class and `new Cached(getter)` in exported fn cached at L324). It is not exported; the exported helper is the function `cached`. packages/bench/lazy-box.ts and property-access.ts use object literals with `get value()`, not a class. v3 ZodLazy/ZodLiteral `get value` are unrelated schema classes (v3 excluded by the question). Truth also includes symbol Cached. Verified twice (rg + reading util.ts 295-325).",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "Cached",
+   "truth_symbol": "Cached"
+  },
+  {
+   "id": "flask-5-locate",
+   "repo": "flask",
+   "kind": "locate",
+   "question": "Repository: {REPO} (Python). Which file defines the private class used as a context manager that swallows any exception raised in its `with` body, appends it to a list, and later has a method that raises all collected errors together as one BaseExceptionGroup? (Look in the library source under src/, not tests or docs.) Answer with the repo-relative path of the one file that defines it (path relative to the repository root, forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "src/flask/helpers.py",
+   "match": "exact_string",
+   "notes": "class _CollectErrors at src/flask/helpers.py:654 (rg 'class _CollectErrors' repo-wide: one hit). It is imported by src/flask/ctx.py:13 and src/flask/app.py:38 and used at ctx.py:486, app.py:1496,1531 but defined only in helpers.py; BaseExceptionGroup is raised only at helpers.py:679 (rg ExceptionGroup src). Other __exit__ definitions (testing.py:255, ctx.py:510 AppContext) are different classes. Truth also includes symbol _CollectErrors. Verified twice.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "_CollectErrors",
+   "truth_symbol": "_CollectErrors"
+  },
+  {
+   "id": "flask-6-callpath",
+   "repo": "flask",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (Python), src/flask/app.py. The method `Flask.url_for` calls some method B directly, and B directly calls the helper function `_split_blueprint_path` (defined in src/flask/helpers.py). Name B (method name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "inject_url_defaults",
+   "match": "exact_string",
+   "notes": "Flask.url_for (app.py:1145) calls self.inject_url_defaults(endpoint, values) at app.py:1245; inject_url_defaults (sansio/app.py:961, inherited by Flask) calls _split_blueprint_path at sansio/app.py:974. rg '_split_blueprint_path\\(' src: only sansio/app.py:974, wrappers.py:195 (Request.blueprints property, not called by url_for; url_for uses Request.blueprint, which does not call it) and helpers.py recursion/def. Other url_for callees (create_url_adapter, handle_url_build_error, ctx.url_adapter, url_adapter.build) do not call it. Verified twice.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "inject_url_defaults"
+  },
+  {
+   "id": "tokio-5-callpath",
+   "repo": "tokio",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (Rust), file tokio/src/runtime/scheduler/current_thread/event_loop.rs. The method `CoreGuard::park_and_tick` (not the `CurrentThread` one) calls some method B directly, and B directly calls `Context::auto_advance` (the one in this file, not `time::Handle::auto_advance`). Name B (function name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "batch",
+   "match": "exact_string",
+   "notes": "CoreGuard::park_and_tick (L166) calls self.batch(max_tasks, closure) at L167; CoreGuard::batch (L175) calls context.auto_advance(core, turn) at L182. rg '\\.auto_advance\\(' under runtime/scheduler: only L182 (L221 is time.auto_advance, a different method on the time Handle, called inside Context::auto_advance itself). Other callees of park_and_tick (turn.park -> Context::park, Option::map) do not call Context::auto_advance. CoreGuard::tick_with also calls batch but is not the A of the question. Two cfg-variants of Context::auto_advance (L213, L228) share one name. Verified twice.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "batch"
+  },
+  {
+   "id": "cli-5-callpath",
+   "repo": "cli",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (Go, GitHub CLI), package internal/config (file internal/config/refreshable.go). The method `AuthConfig.refreshCredentialForUser` calls some other AuthConfig method B directly (a call made inside a function literal within it counts), and B directly calls `AuthConfig.removeCredentialForUser`. Name B (method name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "removeRejectedCredential",
+   "match": "exact_string",
+   "notes": "removeCredentialForUser (refreshable.go:784) has exactly one non-test caller: removeRejectedCredential (L752, call at L753). refreshCredentialForUser (L452-~695) calls removeRejectedCredential at L542 and L644, inside the withRefreshLock closure. rg 'removeCredentialForUser\\(' over repo *.go: only L753 and the definition. Other callees (warnRefreshFailed, warnRejectedKept, persistRefreshedCredential, checkCredentialStorageWritable, credentialRotatedByPeer) do not call it. Verified twice.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "removeRejectedCredential"
+  }
+ ]
+}

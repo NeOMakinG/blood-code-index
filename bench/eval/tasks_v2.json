@@ -1,0 +1,227 @@
+{
+ "version": 1,
+ "tests_policy": "locate: n/a; refs and callers: test files excluded in every question (stated in question text).",
+ "grading": {
+  "set": "F1 on set of strings; correct iff F1==1.0 when |truth|<=6 else F1>=0.9",
+  "exact_string": "equal after whitespace trim"
+ },
+ "tasks": [
+  {
+   "id": "zod-2-refs",
+   "repo": "zod",
+   "kind": "refs",
+   "question": "Repository: {REPO} (TypeScript). List every non-test source file under packages/zod/src that calls the function `mergeDefs` (defined in packages/zod/src/v4/core/util.ts). Exclude the defining file util.ts itself. A file counts if it contains at least one real code reference (call, import, or use) to the symbol; mentions only in comments, strings, docstrings or docs do not count. Test files do not count. Report repo-relative paths. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "packages/zod/src/v4/classic/in-out.ts",
+    "packages/zod/src/v4/classic/schemas.ts",
+    "packages/zod/src/v4/mini/in-out.ts",
+    "packages/zod/src/v4/mini/schemas.ts"
+   ],
+   "match": "set",
+   "notes": "rg '\\bmergeDefs\\(' over repo minus node_modules/tests: 5 files; util.ts is the definer (excluded by the question). classic/schemas.ts and mini/schemas.ts also have comment-only mentions but each has real util.mergeDefs( calls (classic L189,1711-1723; mini L1141). in-out.ts files import and call it at L14. Only test hit: classic/tests/instance-footprint.test.ts (excluded). ~25 textual hits.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "mergeDefs"
+  },
+  {
+   "id": "zod-3-callers",
+   "repo": "zod",
+   "kind": "callers",
+   "question": "Repository: {REPO} (TypeScript). Which functions directly call the function `encodeValue` in packages/zod/src/v4/core/serialize.ts? Count calls made inside nested arrow functions/closures as calls of the nearest enclosing named top-level function declaration, and count self-recursive calls. Report each as `repo-relative-path::function_name` (e.g. `packages/x/y.ts::foo`). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "packages/zod/src/v4/core/serialize.ts::encodeChildren",
+    "packages/zod/src/v4/core/serialize.ts::encodeField",
+    "packages/zod/src/v4/core/serialize.ts::encodeMeta",
+    "packages/zod/src/v4/core/serialize.ts::encodeValue"
+   ],
+   "match": "set",
+   "notes": "rg '\\bencodeValue\\b' gives call sites at L480,503,505 (encodeField, L475-507), L538 (encodeChildren, L534-553), L563 (inside arrow within encodeMeta, L555+), L621 (arrow `encode` inside encodeValue itself: recursion). Function is module-private, so no other files. decodeValue is a different symbol. Risk: grader/agent may drop the recursive self-call or mis-attribute closure calls; rule is stated in the question.",
+   "ambiguity_risk": "med",
+   "expected_difficulty": "medium",
+   "symbol": "encodeValue"
+  },
+  {
+   "id": "zod-4-callpath",
+   "repo": "zod",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (TypeScript), file packages/zod/src/v4/core/serialize.ts. The function `encodeSchema` calls some function B directly, and B directly calls `encodeChildren`. Name B (function name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "encodeSchemas",
+   "match": "exact_string",
+   "notes": "encodeChildren has exactly one call site, L471, inside encodeSchemas (L460-473). encodeSchema (L315) calls encodeSchemas at L351 directly. Other callees of encodeSchema (findSource, attempt, encodeCheck, encodeMeta, mergeMeta, metaOf, passesOn) do not call encodeChildren directly (encodeCheck reaches it only via encodeSchemas, 3 hops). Note encodeSchemas vs encodeSchema near-identical names.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "easy-medium",
+   "symbol": "encodeSchemas"
+  },
+  {
+   "id": "flask-2-refs",
+   "repo": "flask",
+   "kind": "refs",
+   "question": "Repository: {REPO} (Python). List every non-test source file under src/ that references the module-level name `_cv_app` (the ContextVar defined in src/flask/globals.py), including the file that defines it. A file counts if it contains at least one real code reference (call, import, or use) to the symbol; mentions only in comments, strings, docstrings or docs do not count. Test files do not count. The tests/ directory is excluded. Report repo-relative paths. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "src/flask/app.py",
+    "src/flask/ctx.py",
+    "src/flask/debughelpers.py",
+    "src/flask/globals.py",
+    "src/flask/helpers.py"
+   ],
+   "match": "set",
+   "notes": "rg -l '\\b_cv_app\\b' flask --glob '!tests/**' gives these 5; sansio/ has none. Excluded: tests/test_testing.py (test). All 5 have real code uses (imports + .get/.set/.reset or LocalProxy args). ~40 textual hits, moderately common. Note _cv_request does not exist anymore (no hits).",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "easy-medium",
+   "symbol": "_cv_app"
+  },
+  {
+   "id": "flask-3-callers",
+   "repo": "flask",
+   "kind": "callers",
+   "question": "Repository: {REPO} (Python). Which non-test functions or methods directly call `get_debug_flag` (defined in src/flask/helpers.py)? Exclude tests/. Report each as `repo-relative-path::function_name` using the bare function or method name without class prefix (e.g. `src/flask/x.py::run`). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "src/flask/app.py::run",
+    "src/flask/cli.py::load_app",
+    "src/flask/cli.py::run_command",
+    "src/flask/sansio/app.py::make_config"
+   ],
+   "match": "set",
+   "notes": "rg '\\bget_debug_flag\\(' : app.py:723 in Flask.run (def L641), cli.py:369 in ScriptInfo.load_app (def L333), cli.py:972 in run_command (def L934; nested def app at L962 ends before L972), sansio/app.py:493 in App.make_config (def L480). Imports at app.py:39, cli.py:24, sansio/app.py:26 are not calls. tests/test_helpers.py:340 excluded. Other hits get_load_dotenv is a different symbol.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "get_debug_flag"
+  },
+  {
+   "id": "tokio-1-locate",
+   "repo": "tokio",
+   "kind": "locate",
+   "question": "Repository: {REPO} (Rust). Which file defines the synchronization primitive that coordinates concurrent wake-ups with a consumer that may be re-registering a different task's waker, implemented over an atomic state word? Answer with the repo-relative path of the one file that defines it (path relative to the repository root, forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "tokio/src/sync/task/atomic_waker.rs",
+   "match": "exact_string",
+   "notes": "struct AtomicWaker at tokio/src/sync/task/atomic_waker.rs:27 is the only struct matching AtomicWaker in the repo (rg 'struct \\w*Waker\\w*' lists other wakers, none atomic-state-based: WakerRef, ThreadWaker, test wakers). Truth also includes symbol AtomicWaker. Repo root contains a nested crate dir, so the repo-relative path starts with tokio/src.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "AtomicWaker",
+   "truth_symbol": "AtomicWaker"
+  },
+  {
+   "id": "tokio-2-refs",
+   "repo": "tokio",
+   "kind": "refs",
+   "question": "Repository: {REPO} (Rust). List every non-test source file that imports or instantiates the struct `WakeList` (tokio/src/util/wake_list.rs). Exclude the defining file tokio/src/util/wake_list.rs and exclude tokio/src/util/mod.rs, which only declares and re-exports it. A file counts if it contains at least one real code reference (call, import, or use) to the symbol; mentions only in comments, strings, docstrings or docs do not count. Test files do not count. Report paths relative to the repository root (they start with tokio/src/ for the main crate). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "tokio/src/runtime/io/scheduled_io.rs",
+    "tokio/src/runtime/time/mod.rs",
+    "tokio/src/sync/batch_semaphore.rs",
+    "tokio/src/sync/broadcast.rs",
+    "tokio/src/sync/notify.rs"
+   ],
+   "match": "set",
+   "notes": "rg -l '\\bWakeList\\b' over *.rs: 7 files; minus wake_list.rs (definition) and util/mod.rs (mod decl, cfg comments, pub(crate) use). Remaining 5 each have `use crate::util::WakeList;` and WakeList::new() (batch_semaphore L264,335; broadcast L1038; notify L776; scheduled_io L252; time/mod.rs L299). No hits in tests/ dirs or other crates. Slight risk: whether re-export counts is settled by the exclusion.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "easy-medium",
+   "symbol": "WakeList"
+  },
+  {
+   "id": "tokio-3-callers",
+   "repo": "tokio",
+   "kind": "callers",
+   "question": "Repository: {REPO} (Rust). Which functions directly call `enter_runtime` (defined in tokio/src/runtime/context/runtime.rs)? Count only real call expressions in non-test code (ignore the re-export in context.rs and mentions in comments or in tokio/tests). Report each as `repo-relative-path::function_name` using the bare fn name without type/impl prefix (e.g. `tokio/src/x.rs::foo`). Calls inside closures belong to the enclosing fn. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "tokio/src/runtime/event_loop/mod.rs::turn",
+    "tokio/src/runtime/handle.rs::block_on_inner",
+    "tokio/src/runtime/scheduler/current_thread/mod.rs::block_on",
+    "tokio/src/runtime/scheduler/multi_thread/mod.rs::block_on",
+    "tokio/src/runtime/scheduler/multi_thread/worker.rs::run"
+   ],
+   "match": "set",
+   "notes": "rg '\\benter_runtime\\(' gives 5 call sites in src: handle.rs:376 (fn block_on_inner L355), current_thread/mod.rs:215 (CurrentThread::block_on L212), multi_thread/mod.rs:89 (MultiThread::block_on L85), multi_thread/worker.rs:573 (free fn run L544), event_loop/mod.rs:335 (Core::turn L328). Two different `block_on` entries are disambiguated by path. runtime.rs and local_runtime/runtime.rs do not call it. Hits in tokio/tokio/tests/macros_select.rs are comments.",
+   "ambiguity_risk": "med",
+   "expected_difficulty": "medium",
+   "symbol": "enter_runtime"
+  },
+  {
+   "id": "cli-1-locate",
+   "repo": "cli",
+   "kind": "locate",
+   "question": "Repository: {REPO} (Go). Which file defines the error type whose message says it refuses to traverse a symbolic link in a rooted path? (Do not confuse it with the other traversal error type in the same package.) Answer with the repo-relative path of the one file that defines it (path relative to the repository root, forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "internal/safepaths/root.go",
+   "match": "exact_string",
+   "notes": "type SymlinkTraversalError struct at internal/safepaths/root.go:474 ('refusing to traverse symbolic link'). Distractor: PathTraversalError in internal/safepaths/absolute.go:67. Truth also includes symbol SymlinkTraversalError.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "easy-medium",
+   "symbol": "SymlinkTraversalError",
+   "truth_symbol": "SymlinkTraversalError"
+  },
+  {
+   "id": "cli-2-refs",
+   "repo": "cli",
+   "kind": "refs",
+   "question": "Repository: {REPO} (Go, GitHub CLI). List every non-test .go file that references `ghinstance.HostnameValidator` (defined in internal/ghinstance/host.go). Exclude the defining file. A file counts if it contains at least one real code reference (call, import, or use) to the symbol; mentions only in comments, strings, docstrings or docs do not count. Test files do not count. Files named *_test.go are excluded. Report repo-relative paths. Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "internal/prompter/huh_prompter.go",
+    "internal/prompter/prompter.go",
+    "pkg/cmd/api/api.go",
+    "pkg/cmd/attestation/verify/options.go",
+    "pkg/cmd/auth/login/login.go"
+   ],
+   "match": "set",
+   "notes": "rg HostnameValidator --glob '*.go': 7 hits, 6 files incl. host.go (definer, excluded). huh_prompter.go:235 and prompter.go:292 pass it as a func value; prompter.go:557, api.go:249, verify/options.go:92, login.go:179 call it. No test file references it. Symbol is rare (7 hits).",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "easy",
+   "symbol": "HostnameValidator"
+  },
+  {
+   "id": "cli-3-callers",
+   "repo": "cli",
+   "kind": "callers",
+   "question": "Repository: {REPO} (Go, GitHub CLI). Which non-test functions directly call `ci.IsCI` (package internal/ci)? Exclude *_test.go files. Report each as `repo-relative-path::function_name` using the bare function name (e.g. `internal/x/y.go::Foo`). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a JSON list of strings, e.g. `ANSWER: {\"answer\": [\"a\", \"b\"]}`. No other text on that line.",
+   "truth": [
+    "internal/ghcmd/cmd.go::Main",
+    "internal/update/update.go::ShouldCheckForExtensionUpdate",
+    "internal/update/update.go::ShouldCheckForUpdate",
+    "pkg/cmd/copilot/copilot.go::runCopilot",
+    "pkg/cmd/root/official_extension_stub.go::officialExtensionStubRun"
+   ],
+   "match": "set",
+   "notes": "rg '\\bIsCI\\(' non-test: ghcmd/cmd.go:77 (Main, L51), update/update.go:48 (ShouldCheckForExtensionUpdate L41) and :89 (ShouldCheckForUpdate L82) -- two callers in one file, copilot.go:158 (runCopilot L134), official_extension_stub.go:43 (officialExtensionStubRun L39). internal/ci/ci_test.go TestIsCI excluded. Another unrelated comment mention in update.go none. Same file twice tests per-function attribution.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "IsCI"
+  },
+  {
+   "id": "flask-5-locate",
+   "repo": "flask",
+   "kind": "locate",
+   "question": "Repository: {REPO} (Python). Which file defines the private class used as a context manager that swallows any exception raised in its `with` body, appends it to a list, and later has a method that raises all collected errors together as one BaseExceptionGroup? (Look in the library source under src/, not tests or docs.) Answer with the repo-relative path of the one file that defines it (path relative to the repository root, forward slashes). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "src/flask/helpers.py",
+   "match": "exact_string",
+   "notes": "class _CollectErrors at src/flask/helpers.py:654 (rg 'class _CollectErrors' repo-wide: one hit). It is imported by src/flask/ctx.py:13 and src/flask/app.py:38 and used at ctx.py:486, app.py:1496,1531 but defined only in helpers.py; BaseExceptionGroup is raised only at helpers.py:679 (rg ExceptionGroup src). Other __exit__ definitions (testing.py:255, ctx.py:510 AppContext) are different classes. Truth also includes symbol _CollectErrors. Verified twice.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "_CollectErrors",
+   "truth_symbol": "_CollectErrors"
+  },
+  {
+   "id": "tokio-5-callpath",
+   "repo": "tokio",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (Rust), file tokio/src/runtime/scheduler/current_thread/event_loop.rs. The method `CoreGuard::park_and_tick` (not the `CurrentThread` one) calls some method B directly, and B directly calls `Context::auto_advance` (the one in this file, not `time::Handle::auto_advance`). Name B (function name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "batch",
+   "match": "exact_string",
+   "notes": "CoreGuard::park_and_tick (L166) calls self.batch(max_tasks, closure) at L167; CoreGuard::batch (L175) calls context.auto_advance(core, turn) at L182. rg '\\.auto_advance\\(' under runtime/scheduler: only L182 (L221 is time.auto_advance, a different method on the time Handle, called inside Context::auto_advance itself). Other callees of park_and_tick (turn.park -> Context::park, Option::map) do not call Context::auto_advance. CoreGuard::tick_with also calls batch but is not the A of the question. Two cfg-variants of Context::auto_advance (L213, L228) share one name. Verified twice.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "batch"
+  },
+  {
+   "id": "cli-5-callpath",
+   "repo": "cli",
+   "kind": "callpath",
+   "question": "Repository: {REPO} (Go, GitHub CLI), package internal/config (file internal/config/refreshable.go). The method `AuthConfig.refreshCredentialForUser` calls some other AuthConfig method B directly (a call made inside a function literal within it counts), and B directly calls `AuthConfig.removeCredentialForUser`. Name B (method name only). Finish with a final line that starts with `ANSWER:` followed by one JSON object with a field named `answer` holding a single JSON string, e.g. `ANSWER: {\"answer\": \"value\"}`. No other text on that line.",
+   "truth": "removeRejectedCredential",
+   "match": "exact_string",
+   "notes": "removeCredentialForUser (refreshable.go:784) has exactly one non-test caller: removeRejectedCredential (L752, call at L753). refreshCredentialForUser (L452-~695) calls removeRejectedCredential at L542 and L644, inside the withRefreshLock closure. rg 'removeCredentialForUser\\(' over repo *.go: only L753 and the definition. Other callees (warnRefreshFailed, warnRejectedKept, persistRefreshedCredential, checkCredentialStorageWritable, credentialRotatedByPeer) do not call it. Verified twice.",
+   "ambiguity_risk": "low",
+   "expected_difficulty": "medium",
+   "symbol": "removeRejectedCredential"
+  }
+ ],
+ "note": "v2: tasks answered correctly by haiku-5-5 with no tools were dropped (zod-1, flask-1, flask-4, tokio-4, cli-4 from v1; flask-6, zod-5 from the replacements). Memorisation check: bench/eval/memorisation.md"
+}
