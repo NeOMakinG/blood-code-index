@@ -1,3 +1,4 @@
-# blood-code-index
+# blood-code-index (`bci`)
 
-Work in progress.
+Instant, incremental code index for coding agents, written in Blood.
+Status: early scaffolding. See [docs/adr/0001-scope.md](docs/adr/0001-scope.md).
