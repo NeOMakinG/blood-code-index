@@ -1,0 +1,5 @@
+Package {
+    name: "bci"
+    version: "0.1.0"
+    entry: "bci.main"
+}

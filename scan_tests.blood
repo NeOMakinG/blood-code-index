@@ -1,0 +1,232 @@
+namespace bci
+
+priv fn names(src: str, lang: u8) -> str {
+    let sc = Scan.new()
+    scan_source(lang, std.bytes.of_str(src).view_of(), mut sc)
+    let bytes = std.bytes.of_str(src)
+    let out: str = ""
+    for d in sc.defs {
+        let nm = std.text.from_utf8_slice(bytes.view_of()[d.s.to_u64()..d.e.to_u64()]) catch { std.Malformed { .. } => "?" }
+        out.push(nm)
+        out.push(",")
+    }
+    out
+}
+
+test "rust defs" {
+    assert names("pub fn a() {}\nstruct B;\nenum C {}\nconst D: u8 = 1;\n", LANG_RS) == "a,B,C,D,"
+}
+
+test "rust string spanning lines keeps line numbers" {
+    let sc = Scan.new()
+    scan_source(LANG_RS, std.bytes.of_str("let s = \"a\nb\";\nfn x() {}\n").view_of(), mut sc)
+    assert sc.defs.len() == 1
+    assert sc.defs[0].line == 3u32
+}
+
+test "rust const fn is a function" {
+    assert names("const fn f() {}\n", LANG_RS) == "f,"
+}
+
+test "python defs and top-level assignment" {
+    assert names("class A:\n    def m(self): pass\ndef f(): pass\nX = 1\n", LANG_PY) == "A,m,f,X,"
+}
+
+test "python comments and docstrings ignored" {
+    assert names("# def no():\n\"\"\"\ndef nope():\n\"\"\"\ndef yes(): pass\n", LANG_PY) == "yes,"
+}
+
+test "go func receiver" {
+    assert names("func (s *S) Run() {}\nfunc Main() {}\ntype T struct{}\n", LANG_GO) == "Run,Main,T,"
+}
+
+test "go blank identifier skipped" {
+    assert names("var _ I = (*T)(nil)\n", LANG_GO) == ""
+}
+
+test "ts class method and interface" {
+    assert names("export interface I {}\nclass C {\n  foo(a: number): void {\n  }\n}\n", LANG_JS) == "I,C,foo,"
+}
+
+test "ts arrow const is a def, call-local const is not" {
+    assert names("export const f = (a) => a\nfunction g() {\n  const x = h(() => 1)\n}\n", LANG_JS) == "f,g,"
+}
+
+test "ts type import is not a def" {
+    assert names("import { type A } from 'x'\ntype B = {}\n", LANG_JS) == "B,"
+}
+
+test "blood qualified method names the method" {
+    assert names("pub fn Index.add(mut ix: Index) {}\nnamespace x\n", LANG_BLOOD) == "add,x,"
+}
+
+test "lang_of by extension" {
+    assert lang_of("a.tsx") == LANG_JS
+    assert lang_of("a.py") == LANG_PY
+    assert lang_of("a.rs") == LANG_RS
+    assert lang_of("a.go") == LANG_GO
+    assert lang_of("a.blood") == LANG_BLOOD
+    assert lang_of("a.txt") == LANG_NONE
+}
+
+test "index find and refs" {
+    let ix = Index.new()
+    let src = std.bytes.of_str("fn foo() {}\nfn bar() { foo() }\n")
+    let sc = Scan.new()
+    scan_source(LANG_RS, src.view_of(), mut sc)
+    ix.add_file("a.rs", src.view_of(), sc)
+    assert ix.defs.len() == 2
+    let id = ix.names.lookup("foo") ?? 999u32
+    let hits: u64 = 0
+    for k in 0..ix.ref_name.len() { if ix.ref_name[k] == id { hits += 1 } }
+    assert hits == 2
+}
+
+test "js escaped backtick in template does not lose later defs" {
+    assert names("const a = `x \\` y`\nfunction kept() {}\n", LANG_JS) == "a,kept,"
+}
+
+test "js regex literals do not open templates or comments" {
+    assert names("const re = /`/\nfunction k1() {}\nconst r2 = /[/*]/\nfunction k2() {}\n", LANG_JS) == "re,k1,r2,k2,"
+}
+
+test "rust non-ascii char literal" {
+    assert names("const E: char = '→';\nfn kept() {}\n", LANG_RS) == "E,kept,"
+}
+
+test "rust raw strings" {
+    assert names("let p = r\"C:\\\";\nfn k1() {}\nlet q = r#\"a \" b\"#;\nfn k2() {}\n", LANG_RS) == "k1,k2,"
+}
+
+test "python escaped triple quote" {
+    assert names("S = \"\"\"a \\\"\"\" b\"\"\"\ndef kept(): pass\n", LANG_PY) == "S,kept,"
+}
+
+test "rust static mut and extern fn and attribute" {
+    assert names("static mut COUNT: u32 = 0;\npub extern \"C\" fn cfn() {}\n#[inline] pub fn attr() {}\nmacro_rules! mac { () => {} }\n", LANG_RS) == "COUNT,cfn,attr,mac,"
+}
+
+test "go grouped declarations" {
+    assert names("const (\n\tA1 = 1\n\tB1 = 2\n)\ntype (\n\tT1 struct{}\n)\nfunc f() {}\n", LANG_GO) == "A1,B1,T1,f,"
+}
+
+test "js generators" {
+    assert names("function* gen() {}\nexport async function* ag() {}\nclass C {\n  *it(): void {\n  }\n}\n", LANG_JS) == "gen,ag,C,it,"
+}
+
+test "utf8 bom" {
+    assert names("\u{FEFF}function foo() {}\n", LANG_JS) == "foo,"
+}
+
+test "rust nested block comments" {
+    assert names("/* a /* b */\nfn phantom() {}\n*/\nfn real() {}\n", LANG_RS) == "real,"
+}
+
+test "js export default class extends" {
+    assert names("export default class extends Foo {}\n", LANG_JS) == ""
+}
+
+test "refs deduplicated per line" {
+    let ix = Index.new()
+    let src = std.bytes.of_str("fn a() { foo(foo, foo) }\n")
+    let sc = Scan.new()
+    scan_source(LANG_RS, src.view_of(), mut sc)
+    ix.add_file("a.rs", src.view_of(), sc)
+    let id = ix.names.lookup("foo") ?? 999u32
+    let hits: u64 = 0
+    for k in 0..ix.ref_name.len() { if ix.ref_name[k] == id { hits += 1 } }
+    assert hits == 1
+}
+
+test "rust multi-line attribute keeps line numbers" {
+    let sc = Scan.new()
+    scan_source(LANG_RS, std.bytes.of_str("#[derive(\n    Debug,\n)]\nstruct S;\n").view_of(), mut sc)
+    assert sc.defs.len() == 1
+    assert sc.defs[0].line == 4u32
+}
+
+test "rust attribute with bracket in string" {
+    assert names("#[doc = \"a [b] c\"]\npub struct S;\npub fn x() {}\n", LANG_RS) == "S,x,"
+}
+
+test "rust multi-line attribute with newline in string" {
+    assert names("#[deprecated(note = \"a\nb\")]\npub fn gone() {}\nfn kept() {}\n", LANG_RS) == "gone,kept,"
+}
+
+test "js regex skip with trailing backslash keeps lines" {
+    let sc = Scan.new()
+    scan_source(LANG_JS, std.bytes.of_str("var s = \"<ul>\\\n</ul>\\\n\";\nfunction line4() {}\n").view_of(), mut sc)
+    assert sc.defs[sc.defs.len() - 1].line == 4u32
+}
+
+test "tsx closing tag is not a regex" {
+    assert names("const x = <div><b>t</b><style>{`\n .a { }\n`}</style></div>;\nexport function hidden1() {}\n", LANG_JS) == "x,hidden1,"
+}
+
+test "go empty and one-line groups end" {
+    assert names("var ()\nfunc a() {}\nconst (A = 1)\nfunc b() {}\n", LANG_GO) == "a,b,"
+}
+
+test "go group with nested parens" {
+    assert names("var (\n\tx = foo(\n\t\t1,\n\t)\n\ty = 2\n)\n", LANG_GO) == "x,y,"
+}
+
+test "go grouped struct fields are not defs" {
+    assert names("type (\n\tA struct {\n\t\tname string\n\t}\n\tB int\n)\n", LANG_GO) == "A,B,"
+}
+
+test "go local const is hidden" {
+    assert names("func f() {\n\tconst n = 1\n}\n", LANG_GO) == "f,"
+}
+
+test "rust non-ascii lifetime" {
+    assert names("fn f<'α>() {}\nfn kept() {}\n", LANG_RS) == "f,kept,"
+}
+
+test "js regex after if paren and template division" {
+    assert names("if (ok) /[/*]/.test(t);\nfunction kept() {}\n", LANG_JS) == "kept,"
+    assert names("const n = `8` / `2\n`;\nfunction kept() {}\n", LANG_JS) == "n,kept,"
+}
+
+test "go one-line group does not leak" {
+    assert names("var (x = 1)\nfunc kept() {}\n", LANG_GO) == "kept,"
+}
+
+test "rust attribute bracket in string" {
+    assert names("#[doc = \"]\"]\nfn kept() {}\n", LANG_RS) == "kept,"
+}
+
+test "js nested template literals" {
+    assert names("export const page = (u: string) => `\n  <a>$${u ? `https://$${u}` : ''}</a>\n`;\nexport function afterUrl() { return 1; }\n", LANG_JS) == "page,afterUrl,"
+}
+
+test "js regex after arrow" {
+    assert names("const f = (s: string) => /`/.test(s);\nexport function afterArrow() { return 1; }\n", LANG_JS) == "f,afterArrow,"
+}
+
+test "js postfix bang before slash inside template" {
+    assert names("const a = `$${this.width! / 2}px`;\nfunction kept() {}\n", LANG_JS) == "a,kept,"
+    assert names("const b = `$${i++ / 2}px`;\nfunction kept() {}\n", LANG_JS) == "b,kept,"
+}
+
+test "escaped newline continues single-quoted string" {
+    assert names("const m = \"Use \\\n` for\";\nfunction kept() {}\n", LANG_JS) == "m,kept,"
+    assert names("t = 'x \\\n\"\"\"'\ndef kept(): pass\n", LANG_PY) == "t,kept,"
+}
+
+test "js keyword-named property then division inside template" {
+    assert names("const r = `$${stats.in / stats.out}`;\nfunction kept() {}\n", LANG_JS) == "r,kept,"
+    assert names("export default /[/*]/;\nfunction kept() {}\n", LANG_JS) == "kept,"
+}
+
+test "crlf escaped newline continues string" {
+    assert names("const m = \"Use \\\r\n` for\";\r\nfunction kept() {}\r\n", LANG_JS) == "m,kept,"
+}
+
+test "blood string interpolation with nested strings" {
+    assert names("fn a() { ss(\"'$${replace(s, \"'\", \"''\")}'\") }\nfn kept() {}\n", LANG_BLOOD) == "a,kept,"
+}
+
+test "rust raw c string" {
+    assert names("const M: &CStr = cr#\"say \"hi\"#;\nfn kept() {}\n", LANG_RS) == "M,kept,"
+}
