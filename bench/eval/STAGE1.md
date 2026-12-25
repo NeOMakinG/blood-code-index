@@ -48,5 +48,9 @@ Four task kinds (locate, refs, callers, callpath) are shared between the pilot a
 independent of the stage-1 question type. It was checked once on the pilot tasks (the output names the truth callers
 directly) and not tuned against any stage-1 symbol; stage-1 names were excluded from the validation samples.
 
-Limit of this task set: all 9 tasks give the agent the symbol's name, so they say nothing about finding code from a
-description.
+Limit of this task set: 8 of the 9 tasks give the agent a symbol name; `vscode-6-locate` describes the function by its
+behaviour. (An earlier version of this sentence said all 9 name the symbol, which was wrong.) The set says little about
+finding code from a description.
+
+Deviation recorded after the run: the harness stored the requested model name for every run but not the responding model
+(`modelUsage`), which the rule above said it would record. A live call before the run showed both names answering as themselves.

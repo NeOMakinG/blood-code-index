@@ -1,0 +1,1923 @@
+{
+ "meta": {
+  "started": "2026-12-25T01:01:09",
+  "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+  "cores": 32,
+  "mem_total_mb": 125125.7,
+  "kernel": "7.0.0-48-generic",
+  "versions": {
+   "codegraph": "1.6.7",
+   "cbm": "codebase-memory-mcp 0.13.0",
+   "bci_binary_bytes": 446200
+  },
+  "rounds": 2,
+  "repos": [
+   "django",
+   "vscode"
+  ],
+  "repo_specs": {
+   "django": {
+    "sym": "QuerySet",
+    "edit": "django/db/models/query.py",
+    "cmt": "#"
+   },
+   "vscode": {
+    "sym": "IDisposable",
+    "edit": "src/vs/base/common/lifecycle.ts",
+    "cmt": "//"
+   }
+  },
+  "notes": [
+   ".git excluded from all scratch copies",
+   "tool order rotated every round; each tool has its own scratch copy",
+   "full index deletes the tool's index first (bci .bci, codegraph .codegraph, cbm per-project db)",
+   "update = append one comment line to the edit file, then run the update command",
+   "queries: 1 warm-up + 10 timed process launches; cbm CLI spawns a short-lived daemon per call",
+   "codegraph timing uses --json --limit 100000 (full result set); cbm search uses ^SYM$ (case-insensitive regex)",
+   "refs counts are NOT comparable: bci = lexical name matches; codegraph callers / cbm trace_path = resolved call edges"
+  ],
+  "commands": {
+   "bci": [
+    "bci index DIR",
+    "bci index DIR FILE",
+    "bci find SYM DIR",
+    "bci refs SYM DIR"
+   ],
+   "codegraph": [
+    "codegraph init -y DIR",
+    "codegraph sync DIR",
+    "codegraph query SYM --json --limit 100000 (cwd=DIR)",
+    "codegraph callers SYM --json --limit 100000 (cwd=DIR)",
+    "codegraph serve --mcp -p DIR"
+   ],
+   "cbm": [
+    "cbm cli --quiet index_repository {repo_path}",
+    "cbm cli --quiet search_graph {name_pattern:^SYM$,project,limit}",
+    "cbm cli --quiet trace_path {function_name:SYM,direction:inbound,project}",
+    "cbm (no args, MCP stdio)"
+   ]
+  }
+ },
+ "install": {
+  "codegraph": {
+   "unpacked_mb": 295.9,
+   "archive_mb": [
+    62.2
+   ]
+  },
+  "cbm": {
+   "unpacked_mb": 336.9,
+   "archive_mb": [
+    48.6
+   ]
+  },
+  "bci": {
+   "binary_mb": 0.426
+  }
+ },
+ "repos": {
+  "django": {
+   "rounds": {
+    "bci": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.8,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 1.4,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.8,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 0.178,
+       "cpu_s": 0.155,
+       "cpu_sampled_s": 0.13,
+       "cpu_rusage_root_s": 0.155,
+       "peak_rss_mb": 20.9,
+       "peak_threads": 1,
+       "peak_procs": 1,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 1.4,
+       "index_mb": 6.5,
+       "info": {
+        "files": 2987,
+        "skipped": 0
+       },
+       "tail": "mode=full files=2987 changed=2987 removed=0 reused=0 skipped=0 written_bytes=6858732 gen=1 ms=151\n"
+      },
+      "update": {
+       "walk": {
+        "health": {
+         "avail_gb_before": 29.8,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 1.4,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.8,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.037,
+        "cpu_s": 0.023,
+        "cpu_sampled_s": 0.0,
+        "cpu_rusage_root_s": 0.023,
+        "peak_rss_mb": 20.9,
+        "peak_threads": 1,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "<tools>/bci-bin/bci index <work>/django-bci"
+        ],
+        "loadavg1": 1.4,
+        "tail": "mode=delta files=2987 changed=1 removed=0 reused=2986 skipped=0 written_bytes=24130 gen=2 ms=19\n"
+       },
+       "told_path": {
+        "health": {
+         "avail_gb_before": 29.8,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 1.4,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.8,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.015,
+        "cpu_s": 0.005,
+        "cpu_sampled_s": 0,
+        "cpu_rusage_root_s": 0.005,
+        "peak_rss_mb": 20.9,
+        "peak_threads": 0,
+        "peak_procs": 0,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [],
+        "loadavg1": 1.4,
+        "tail": "mode=delta files=2987 changed=1 removed=0 reused=0 skipped=0 written_bytes=24130 gen=3 ms=2\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 0.6,
+        "ms_min": 0.5,
+        "ms_max": 0.8,
+        "rc": 0,
+        "hits": 1
+       },
+       "refs": {
+        "ms_median": 0.7,
+        "ms_min": 0.6,
+        "ms_max": 0.8,
+        "rc": 0,
+        "hits": 36,
+        "kind": "lexical name matches"
+       }
+      },
+      "start_health": {
+       "t": 1798156874.8426783,
+       "avail_gb": 29.8,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 1.4,
+       "pswpin": 1466536,
+       "pswpout": 7013139
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     },
+     {
+      "round": 1,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.8,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 3.9,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.8,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 0.21,
+       "cpu_s": 0.184,
+       "cpu_sampled_s": 0.16,
+       "cpu_rusage_root_s": 0.184,
+       "peak_rss_mb": 24.6,
+       "peak_threads": 1,
+       "peak_procs": 1,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 3.9,
+       "index_mb": 6.5,
+       "info": {
+        "files": 2987,
+        "skipped": 0
+       },
+       "tail": "mode=full files=2987 changed=2987 removed=0 reused=0 skipped=0 written_bytes=6858732 gen=1 ms=180\n"
+      },
+      "update": {
+       "walk": {
+        "health": {
+         "avail_gb_before": 29.8,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 3.9,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.8,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.035,
+        "cpu_s": 0.025,
+        "cpu_sampled_s": 0.0,
+        "cpu_rusage_root_s": 0.025,
+        "peak_rss_mb": 24.6,
+        "peak_threads": 1,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.9,
+        "tail": "mode=delta files=2987 changed=1 removed=0 reused=2986 skipped=0 written_bytes=24130 gen=2 ms=22\n"
+       },
+       "told_path": {
+        "health": {
+         "avail_gb_before": 29.8,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 3.9,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.8,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.025,
+        "cpu_s": 0.005,
+        "cpu_sampled_s": 0.0,
+        "cpu_rusage_root_s": 0.005,
+        "peak_rss_mb": 24.6,
+        "peak_threads": 1,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.9,
+        "tail": "mode=delta files=2987 changed=1 removed=0 reused=0 skipped=0 written_bytes=24130 gen=3 ms=2\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 1.0,
+        "ms_min": 0.6,
+        "ms_max": 1.3,
+        "rc": 0,
+        "hits": 1
+       },
+       "refs": {
+        "ms_median": 0.7,
+        "ms_min": 0.6,
+        "ms_max": 1.6,
+        "rc": 0,
+        "hits": 36,
+        "kind": "lexical name matches"
+       }
+      },
+      "start_health": {
+       "t": 1798157024.8618703,
+       "avail_gb": 29.8,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 3.9,
+       "pswpin": 1466813,
+       "pswpout": 7013139
+      },
+      "order": [
+       "cg",
+       "cbm",
+       "bci"
+      ]
+     }
+    ],
+    "cg": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.9,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 1.3,
+        "swapin_pages": 12,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.3,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 10.171,
+       "cpu_s": 43.255,
+       "cpu_sampled_s": 43.2,
+       "cpu_rusage_root_s": 43.255,
+       "peak_rss_mb": 2340.2,
+       "peak_threads": 21,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "git rev-parse --show-prefix",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 2.0,
+       "index_mb": 177.3,
+       "info": {
+        "files": 3031,
+        "nodes": 63061,
+        "edges": 195343
+       },
+       "tail": "ed in <work>/django-cg\n\u2502\nScanning files...\nParsing code...\nResolving refs...\nLinking dynamic dispatch...\n\u2502\n\u25c6  Indexed 3,031 files\n\u2502\n\u25cf  63,061 nodes, 195,343 edges in 9.9s\n\u2502\n\u2514  Done\n\n"
+      },
+      "update": {
+       "sync": {
+        "health": {
+         "avail_gb_before": 29.3,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 2.0,
+         "swapin_pages": 4,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.5,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 3.561,
+        "cpu_s": 5.0,
+        "cpu_sampled_s": 4.97,
+        "cpu_rusage_root_s": 5.0,
+        "peak_rss_mb": 585.1,
+        "peak_threads": 12,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 2.2,
+        "tail": "\u250c  Syncing CodeGraph\n\u2502\nScanning files...\nParsing code...\nResolving refs...\nLinking dynamic dispatch...\n\u2502\n\u25c6  Synced 1 changed files\n\u2502\n\u25cf  Modified: 1 \u2014 217 nodes in 3.4s\n\u2502\n\u2514  Done\n\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 72.7,
+        "ms_min": 70.7,
+        "ms_max": 79.4,
+        "rc": 0,
+        "returned": 694,
+        "exact_name": 1
+       },
+       "refs": {
+        "ms_median": 65.3,
+        "ms_min": 62.1,
+        "ms_max": 70.2,
+        "rc": 0,
+        "callers": 10,
+        "definitions": 1,
+        "ambiguous": false,
+        "kind": "resolved call edges"
+       }
+      },
+      "start_health": {
+       "t": 1798156880.448381,
+       "avail_gb": 29.9,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 1.3,
+       "pswpin": 1466540,
+       "pswpout": 7013139
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     },
+     {
+      "round": 1,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.8,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 3.1,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.2,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 10.218,
+       "cpu_s": 42.965,
+       "cpu_sampled_s": 42.92,
+       "cpu_rusage_root_s": 42.965,
+       "peak_rss_mb": 2371.8,
+       "peak_threads": 20,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "git rev-parse --show-prefix",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 4.1,
+       "index_mb": 177.3,
+       "info": {
+        "files": 3031,
+        "nodes": 63061,
+        "edges": 195343
+       },
+       "tail": "d in <work>/django-cg\n\u2502\nScanning files...\nParsing code...\nResolving refs...\nLinking dynamic dispatch...\n\u2502\n\u25c6  Indexed 3,031 files\n\u2502\n\u25cf  63,061 nodes, 195,343 edges in 10.0s\n\u2502\n\u2514  Done\n\n"
+      },
+      "update": {
+       "sync": {
+        "health": {
+         "avail_gb_before": 29.2,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 4.1,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.4,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 3.619,
+        "cpu_s": 5.061,
+        "cpu_sampled_s": 5.03,
+        "cpu_rusage_root_s": 5.061,
+        "peak_rss_mb": 583.7,
+        "peak_threads": 12,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.9,
+        "tail": "\u250c  Syncing CodeGraph\n\u2502\nScanning files...\nParsing code...\nResolving refs...\nLinking dynamic dispatch...\n\u2502\n\u25c6  Synced 1 changed files\n\u2502\n\u25cf  Modified: 1 \u2014 217 nodes in 3.4s\n\u2502\n\u2514  Done\n\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 72.3,
+        "ms_min": 70.0,
+        "ms_max": 79.4,
+        "rc": 0,
+        "returned": 694,
+        "exact_name": 1
+       },
+       "refs": {
+        "ms_median": 64.3,
+        "ms_min": 62.5,
+        "ms_max": 67.0,
+        "rc": 0,
+        "callers": 10,
+        "definitions": 1,
+        "ambiguous": false,
+        "kind": "resolved call edges"
+       }
+      },
+      "start_health": {
+       "t": 1798156952.6253612,
+       "avail_gb": 29.8,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 3.1,
+       "pswpin": 1466675,
+       "pswpout": 7013139
+      },
+      "order": [
+       "cg",
+       "cbm",
+       "bci"
+      ]
+     }
+    ],
+    "cbm": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.7,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 2.1,
+        "swapin_pages": 1,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.6,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 4.479,
+       "cpu_s": 42.55,
+       "cpu_sampled_s": 42.55,
+       "cpu_rusage_root_s": 0.202,
+       "peak_rss_mb": 1158.6,
+       "peak_threads": 36,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 4.8,
+       "index_mb": 287.8,
+       "info": {
+        "project": "bench-work-django-cbm",
+        "status": "indexed",
+        "files_indexed": 5491,
+        "nodes": 68912,
+        "edges": 323604,
+        "parse_partial_count": 41,
+        "parse_unusable_count": 9,
+        "not_indexed_files_count": 86,
+        "skipped_count": 0,
+        "unresolved_calls_count": 202
+       },
+       "tail": "l=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\n"
+      },
+      "update": {
+       "reindex_default": {
+        "health": {
+         "avail_gb_before": 29.6,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 4.8,
+         "swapin_pages": 6,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.6,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 4.725,
+        "cpu_s": 43.06,
+        "cpu_sampled_s": 43.06,
+        "cpu_rusage_root_s": 0.209,
+        "peak_rss_mb": 1156.0,
+        "peak_threads": 37,
+        "peak_procs": 2,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 4.6,
+        "info": {
+         "project": "bench-work-django-cbm",
+         "status": "indexed",
+         "files_indexed": 5491,
+         "nodes": 68912,
+         "edges": 323604,
+         "parse_partial_count": 41,
+         "parse_unusable_count": 9,
+         "not_indexed_files_count": 86,
+         "skipped_count": 0,
+         "unresolved_calls_count": 202
+        },
+        "incremental_log": []
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 1700.5,
+        "ms_min": 1698.7,
+        "ms_max": 1951.8,
+        "rc": 0,
+        "total_case_insensitive": 11,
+        "rows": 11,
+        "exact_case_name": 1
+       },
+       "refs": {
+        "ms_median": 1699.9,
+        "ms_min": 1698.3,
+        "ms_max": 1947.2,
+        "rc": 0,
+        "status": "ok",
+        "callers_total": 0,
+        "kind": "resolved call edges (trace_path inbound, bare name)"
+       }
+      },
+      "start_health": {
+       "t": 1798156900.9602356,
+       "avail_gb": 29.7,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 2.1,
+       "pswpin": 1466575,
+       "pswpout": 7013139
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     },
+     {
+      "round": 1,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.6,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 3.8,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.5,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 4.468,
+       "cpu_s": 42.75,
+       "cpu_sampled_s": 42.75,
+       "cpu_rusage_root_s": 0.202,
+       "peak_rss_mb": 1140.3,
+       "peak_threads": 36,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 3.8,
+       "index_mb": 288.1,
+       "info": {
+        "project": "bench-work-django-cbm",
+        "status": "indexed",
+        "files_indexed": 5491,
+        "nodes": 68912,
+        "edges": 323604,
+        "parse_partial_count": 41,
+        "parse_unusable_count": 9,
+        "not_indexed_files_count": 86,
+        "skipped_count": 0,
+        "unresolved_calls_count": 202
+       },
+       "tail": "l=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\n"
+      },
+      "update": {
+       "reindex_default": {
+        "health": {
+         "avail_gb_before": 29.5,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 3.8,
+         "swapin_pages": 1,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.3,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 4.727,
+        "cpu_s": 42.87,
+        "cpu_sampled_s": 42.87,
+        "cpu_rusage_root_s": 0.209,
+        "peak_rss_mb": 1121.3,
+        "peak_threads": 36,
+        "peak_procs": 2,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+         "<tools>/cbm/x/codebase-memory-mcp cli --quiet"
+        ],
+        "loadavg1": 6.2,
+        "info": {
+         "project": "bench-work-django-cbm",
+         "status": "indexed",
+         "files_indexed": 5491,
+         "nodes": 68912,
+         "edges": 323604,
+         "parse_partial_count": 41,
+         "parse_unusable_count": 9,
+         "not_indexed_files_count": 86,
+         "skipped_count": 0,
+         "unresolved_calls_count": 202
+        },
+        "incremental_log": []
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 1699.4,
+        "ms_min": 1695.4,
+        "ms_max": 1949.5,
+        "rc": 0,
+        "total_case_insensitive": 11,
+        "rows": 11,
+        "exact_case_name": 1
+       },
+       "refs": {
+        "ms_median": 1700.2,
+        "ms_min": 1696.8,
+        "ms_max": 1947.3,
+        "rc": 0,
+        "status": "ok",
+        "callers_total": 0,
+        "kind": "resolved call edges (trace_path inbound, bare name)"
+       }
+      },
+      "start_health": {
+       "t": 1798156973.2325072,
+       "avail_gb": 29.6,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 3.8,
+       "pswpin": 1466675,
+       "pswpout": 7013139
+      },
+      "order": [
+       "cg",
+       "cbm",
+       "bci"
+      ]
+     }
+    ]
+   },
+   "summary": {
+    "bci": {
+     "rounds_ok": 2,
+     "rounds_total": 2,
+     "full_wall_s": {
+      "median": 0.194,
+      "min": 0.178,
+      "max": 0.21,
+      "n": 2
+     },
+     "full_cpu_s": {
+      "median": 0.169,
+      "min": 0.155,
+      "max": 0.184,
+      "n": 2
+     },
+     "full_peak_rss_mb": {
+      "median": 22.75,
+      "min": 20.9,
+      "max": 24.6,
+      "n": 2
+     },
+     "full_peak_threads": {
+      "median": 1.0,
+      "min": 1,
+      "max": 1,
+      "n": 2
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 2
+     },
+     "index_mb": {
+      "median": 6.5,
+      "min": 6.5,
+      "max": 6.5,
+      "n": 2
+     },
+     "upd_walk_wall_s": {
+      "median": 0.036,
+      "min": 0.035,
+      "max": 0.037,
+      "n": 2
+     },
+     "upd_walk_cpu_s": {
+      "median": 0.024,
+      "min": 0.023,
+      "max": 0.025,
+      "n": 2
+     },
+     "upd_walk_peak_rss_mb": {
+      "median": 22.75,
+      "min": 20.9,
+      "max": 24.6,
+      "n": 2
+     },
+     "upd_told_path_wall_s": {
+      "median": 0.02,
+      "min": 0.015,
+      "max": 0.025,
+      "n": 2
+     },
+     "upd_told_path_cpu_s": {
+      "median": 0.005,
+      "min": 0.005,
+      "max": 0.005,
+      "n": 2
+     },
+     "upd_told_path_peak_rss_mb": {
+      "median": 22.75,
+      "min": 20.9,
+      "max": 24.6,
+      "n": 2
+     },
+     "find_ms": {
+      "median": 0.8,
+      "min": 0.6,
+      "max": 1.0,
+      "n": 2
+     },
+     "find_counts": {
+      "hits": 1
+     },
+     "refs_ms": {
+      "median": 0.7,
+      "min": 0.7,
+      "max": 0.7,
+      "n": 2
+     },
+     "refs_counts": {
+      "hits": 36,
+      "kind": "lexical name matches"
+     }
+    },
+    "cg": {
+     "rounds_ok": 2,
+     "rounds_total": 2,
+     "full_wall_s": {
+      "median": 10.194,
+      "min": 10.171,
+      "max": 10.218,
+      "n": 2
+     },
+     "full_cpu_s": {
+      "median": 43.11,
+      "min": 42.965,
+      "max": 43.255,
+      "n": 2
+     },
+     "full_peak_rss_mb": {
+      "median": 2356.0,
+      "min": 2340.2,
+      "max": 2371.8,
+      "n": 2
+     },
+     "full_peak_threads": {
+      "median": 20.5,
+      "min": 20,
+      "max": 21,
+      "n": 2
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 2
+     },
+     "index_mb": {
+      "median": 177.3,
+      "min": 177.3,
+      "max": 177.3,
+      "n": 2
+     },
+     "upd_sync_wall_s": {
+      "median": 3.59,
+      "min": 3.561,
+      "max": 3.619,
+      "n": 2
+     },
+     "upd_sync_cpu_s": {
+      "median": 5.03,
+      "min": 5.0,
+      "max": 5.061,
+      "n": 2
+     },
+     "upd_sync_peak_rss_mb": {
+      "median": 584.4,
+      "min": 583.7,
+      "max": 585.1,
+      "n": 2
+     },
+     "find_ms": {
+      "median": 72.5,
+      "min": 72.3,
+      "max": 72.7,
+      "n": 2
+     },
+     "find_counts": {
+      "returned": 694,
+      "exact_name": 1
+     },
+     "refs_ms": {
+      "median": 64.8,
+      "min": 64.3,
+      "max": 65.3,
+      "n": 2
+     },
+     "refs_counts": {
+      "callers": 10,
+      "definitions": 1,
+      "ambiguous": false,
+      "kind": "resolved call edges"
+     }
+    },
+    "cbm": {
+     "rounds_ok": 2,
+     "rounds_total": 2,
+     "full_wall_s": {
+      "median": 4.473,
+      "min": 4.468,
+      "max": 4.479,
+      "n": 2
+     },
+     "full_cpu_s": {
+      "median": 42.65,
+      "min": 42.55,
+      "max": 42.75,
+      "n": 2
+     },
+     "full_peak_rss_mb": {
+      "median": 1149.45,
+      "min": 1140.3,
+      "max": 1158.6,
+      "n": 2
+     },
+     "full_peak_threads": {
+      "median": 36.0,
+      "min": 36,
+      "max": 36,
+      "n": 2
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 2
+     },
+     "index_mb": {
+      "median": 287.95,
+      "min": 287.8,
+      "max": 288.1,
+      "n": 2
+     },
+     "upd_reindex_default_wall_s": {
+      "median": 4.726,
+      "min": 4.725,
+      "max": 4.727,
+      "n": 2
+     },
+     "upd_reindex_default_cpu_s": {
+      "median": 42.965,
+      "min": 42.87,
+      "max": 43.06,
+      "n": 2
+     },
+     "upd_reindex_default_peak_rss_mb": {
+      "median": 1138.65,
+      "min": 1121.3,
+      "max": 1156.0,
+      "n": 2
+     },
+     "find_ms": {
+      "median": 1699.95,
+      "min": 1699.4,
+      "max": 1700.5,
+      "n": 2
+     },
+     "find_counts": {
+      "total_case_insensitive": 11,
+      "rows": 11,
+      "exact_case_name": 1
+     },
+     "refs_ms": {
+      "median": 1700.05,
+      "min": 1699.9,
+      "max": 1700.2,
+      "n": 2
+     },
+     "refs_counts": {
+      "status": "ok",
+      "callers_total": 0,
+      "kind": "resolved call edges (trace_path inbound, bare name)"
+     }
+    }
+   }
+  },
+  "vscode": {
+   "rounds": {
+    "bci": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.8,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 3.6,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.4,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 2.147,
+       "cpu_s": 2.119,
+       "cpu_sampled_s": 2.09,
+       "cpu_rusage_root_s": 2.119,
+       "peak_rss_mb": 216.3,
+       "peak_threads": 1,
+       "peak_procs": 1,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 3.6,
+       "index_mb": 80.5,
+       "info": {
+        "files": 16318,
+        "skipped": 0
+       },
+       "tail": "mode=full files=16318 changed=16318 removed=0 reused=0 skipped=0 written_bytes=84372813 gen=1 ms=2113\n"
+      },
+      "update": {
+       "walk": {
+        "health": {
+         "avail_gb_before": 29.4,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 3.6,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.3,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.092,
+        "cpu_s": 0.067,
+        "cpu_sampled_s": 0.04,
+        "cpu_rusage_root_s": 0.067,
+        "peak_rss_mb": 89.1,
+        "peak_threads": 1,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.6,
+        "tail": "mode=delta files=16318 changed=1 removed=0 reused=16317 skipped=0 written_bytes=6883 gen=2 ms=64\n"
+       },
+       "told_path": {
+        "health": {
+         "avail_gb_before": 29.3,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 3.6,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.3,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.048,
+        "cpu_s": 0.023,
+        "cpu_sampled_s": 0.01,
+        "cpu_rusage_root_s": 0.023,
+        "peak_rss_mb": 84.8,
+        "peak_threads": 1,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.6,
+        "tail": "mode=delta files=16318 changed=1 removed=0 reused=0 skipped=0 written_bytes=6883 gen=3 ms=20\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 2.1,
+        "ms_min": 2.0,
+        "ms_max": 2.6,
+        "rc": 0,
+        "hits": 11
+       },
+       "refs": {
+        "ms_median": 23.1,
+        "ms_min": 19.8,
+        "ms_max": 28.1,
+        "rc": 0,
+        "hits": 6112,
+        "kind": "lexical name matches"
+       }
+      },
+      "start_health": {
+       "t": 1798157030.5007176,
+       "avail_gb": 29.8,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 3.6,
+       "pswpin": 1466813,
+       "pswpout": 7013139
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     }
+    ],
+    "cg": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.2,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 3.4,
+        "swapin_pages": 110,
+        "swapout_pages": 7082,
+        "avail_gb_after": 29.1,
+        "oom_events": [],
+        "swap_active": true
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 187.485,
+       "cpu_s": 745.781,
+       "cpu_sampled_s": 745.68,
+       "cpu_rusage_root_s": 745.781,
+       "peak_rss_mb": 9532.2,
+       "peak_threads": 21,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "git rev-parse --show-prefix",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 5.3,
+       "index_mb": 2609.8,
+       "info": {
+        "files": 16894,
+        "nodes": 656221,
+        "edges": 2794412
+       },
+       "tail": ".0 MB size limit and not in the graph \u2014 its symbols, callers and impact are missing from every answer: extensions/vscode-colorize-perf-tests/test/colorize-fixtures/test-checker.ts (8.0 MB)\n\u2502\n\u2514  Done\n\n"
+      },
+      "update": {
+       "sync": {
+        "health": {
+         "avail_gb_before": 29.1,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.01,
+         "load1_before": 5.3,
+         "swapin_pages": 10,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.5,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 43.088,
+        "cpu_s": 49.84,
+        "cpu_sampled_s": 49.77,
+        "cpu_rusage_root_s": 49.84,
+        "peak_rss_mb": 2443.1,
+        "peak_threads": 12,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.7,
+        "tail": "48 nodes in 42.5s\n\u2502\n\u25cf  Resolved 0 pending references (3 unresolved)\n\u2502\n\u25b2  1 source file is over the 4.0 MB size limit and not in the graph \u2014 its symbols, callers and impact are missing from every answer: extensions/vscode-colorize-perf-tests/test/colorize-fixtures/test-checker.ts (8.0 MB)\n\u2502\n\u2514  Done\n\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 148.8,
+        "ms_min": 134.2,
+        "ms_max": 165.6,
+        "rc": 0,
+        "returned": 4534,
+        "exact_name": 11
+       },
+       "refs": {
+        "ms_median": 668.3,
+        "ms_min": 625.4,
+        "ms_max": 719.5,
+        "rc": 0,
+        "callers": 4560,
+        "definitions": 11,
+        "ambiguous": true,
+        "kind": "resolved call edges"
+       }
+      },
+      "start_health": {
+       "t": 1798157038.4170296,
+       "avail_gb": 29.0,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 3.4,
+       "pswpin": 1466813,
+       "pswpout": 7013139
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     },
+     {
+      "round": 1,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.9,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 2.1,
+        "swapin_pages": 835,
+        "swapout_pages": 0,
+        "avail_gb_after": 28.2,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 188.654,
+       "cpu_s": 751.0,
+       "cpu_sampled_s": 750.88,
+       "cpu_rusage_root_s": 751.0,
+       "peak_rss_mb": 9556.4,
+       "peak_threads": 21,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "git rev-parse --show-prefix",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 4.3,
+       "index_mb": 2609.8,
+       "info": {
+        "files": 16894,
+        "nodes": 656221,
+        "edges": 2794412
+       },
+       "tail": ".0 MB size limit and not in the graph \u2014 its symbols, callers and impact are missing from every answer: extensions/vscode-colorize-perf-tests/test/colorize-fixtures/test-checker.ts (8.0 MB)\n\u2502\n\u2514  Done\n\n"
+      },
+      "update": {
+       "sync": {
+        "health": {
+         "avail_gb_before": 28.3,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.0,
+         "load1_before": 4.3,
+         "swapin_pages": 1,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.6,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 42.781,
+        "cpu_s": 50.147,
+        "cpu_sampled_s": 50.07,
+        "cpu_rusage_root_s": 50.147,
+        "peak_rss_mb": 2360.3,
+        "peak_threads": 12,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.0,
+        "tail": "48 nodes in 42.2s\n\u2502\n\u25cf  Resolved 0 pending references (3 unresolved)\n\u2502\n\u25b2  1 source file is over the 4.0 MB size limit and not in the graph \u2014 its symbols, callers and impact are missing from every answer: extensions/vscode-colorize-perf-tests/test/colorize-fixtures/test-checker.ts (8.0 MB)\n\u2502\n\u2514  Done\n\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 140.9,
+        "ms_min": 135.2,
+        "ms_max": 156.5,
+        "rc": 0,
+        "returned": 4534,
+        "exact_name": 11
+       },
+       "refs": {
+        "ms_median": 685.7,
+        "ms_min": 635.3,
+        "ms_max": 701.7,
+        "rc": 0,
+        "callers": 4560,
+        "definitions": 11,
+        "ambiguous": true,
+        "kind": "resolved call edges"
+       }
+      },
+      "start_health": {
+       "t": 1798157686.3355448,
+       "avail_gb": 29.8,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 2.1,
+       "pswpin": 1471772,
+       "pswpout": 7020221
+      },
+      "order": [
+       "cg",
+       "cbm",
+       "bci"
+      ]
+     }
+    ],
+    "cbm": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.9,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 3.3,
+        "swapin_pages": 16,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.8,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 66.36,
+       "cpu_s": 629.88,
+       "cpu_sampled_s": 629.88,
+       "cpu_rusage_root_s": 0.297,
+       "peak_rss_mb": 5453.0,
+       "peak_threads": 37,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 6.8,
+       "index_mb": 2104.4,
+       "info": {
+        "project": "bench-work-vscode-cbm",
+        "status": "indexed",
+        "files_indexed": 19796,
+        "nodes": 352634,
+        "edges": 2345956,
+        "parse_partial_count": 149,
+        "parse_unusable_count": 20,
+        "not_indexed_files_count": 717,
+        "skipped_count": 0,
+        "unresolved_calls_count": 9946
+       },
+       "tail": "l=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\n"
+      },
+      "update": {
+       "reindex_default": {
+        "health": {
+         "avail_gb_before": 29.8,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.05,
+         "load1_before": 6.8,
+         "swapin_pages": 769,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.7,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 181.44,
+        "cpu_s": 497.85,
+        "cpu_sampled_s": 497.85,
+        "cpu_rusage_root_s": 0.299,
+        "peak_rss_mb": 4750.4,
+        "peak_threads": 37,
+        "peak_procs": 2,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 3.1,
+        "info": {
+         "project": "bench-work-vscode-cbm",
+         "status": "indexed",
+         "files_indexed": 19796,
+         "nodes": 352634,
+         "edges": 2342053,
+         "parse_partial_count": 149,
+         "parse_unusable_count": 20,
+         "not_indexed_files_count": 717,
+         "skipped_count": 0,
+         "unresolved_calls_count": 9946
+        },
+        "incremental_log": []
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 1715.4,
+        "ms_min": 1699.2,
+        "ms_max": 1955.4,
+        "rc": 0,
+        "total_case_insensitive": 11,
+        "rows": 11,
+        "exact_case_name": 11
+       },
+       "refs": {
+        "ms_median": 1721.0,
+        "ms_min": 1703.1,
+        "ms_max": 1954.2,
+        "rc": 0,
+        "status": "ambiguous",
+        "matches": 11,
+        "first_qn": "bench-work-vscode-cbm.extensions.notebook-renderers.src.rendererTypes.IDisposable",
+        "kind": "resolved call edges (trace_path inbound, bare name)"
+       },
+       "refs_first_suggestion": {
+        "ms": 1960.4,
+        "qn": "bench-work-vscode-cbm.extensions.notebook-renderers.src.rendererTypes.IDisposable",
+        "status": "ok",
+        "callers_total": 0
+       }
+      },
+      "start_health": {
+       "t": 1798157283.647204,
+       "avail_gb": 29.9,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 3.3,
+       "pswpin": 1467022,
+       "pswpout": 7020221
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     },
+     {
+      "round": 1,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.7,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.0,
+        "load1_before": 2.7,
+        "swapin_pages": 30,
+        "swapout_pages": 1,
+        "avail_gb_after": 29.5,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 68.282,
+       "cpu_s": 640.05,
+       "cpu_sampled_s": 640.05,
+       "cpu_rusage_root_s": 0.226,
+       "peak_rss_mb": 5418.5,
+       "peak_threads": 37,
+       "peak_procs": 2,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+        "systemd-run --user --scope"
+       ],
+       "loadavg1": 9.1,
+       "index_mb": 2104.8,
+       "info": {
+        "project": "bench-work-vscode-cbm",
+        "status": "indexed",
+        "files_indexed": 19796,
+        "nodes": 352634,
+        "edges": 2345956,
+        "parse_partial_count": 149,
+        "parse_unusable_count": 20,
+        "not_indexed_files_count": 717,
+        "skipped_count": 0,
+        "unresolved_calls_count": 9946
+       },
+       "tail": "l=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\n"
+      },
+      "update": {
+       "reindex_default": {
+        "health": {
+         "avail_gb_before": 29.5,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.54,
+         "load1_before": 9.1,
+         "swapin_pages": 123,
+         "swapout_pages": 5809,
+         "avail_gb_after": 29.7,
+         "oom_events": [],
+         "swap_active": true
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 203.84,
+        "cpu_s": 555.03,
+        "cpu_sampled_s": 555.03,
+        "cpu_rusage_root_s": 0.262,
+        "peak_rss_mb": 4597.6,
+        "peak_threads": 37,
+        "peak_procs": 2,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "<tools>/cbm/x/codebase-memory-mcp cli --index-worker",
+         "systemd-run --user --scope"
+        ],
+        "loadavg1": 5.0,
+        "info": {
+         "project": "bench-work-vscode-cbm",
+         "status": "indexed",
+         "files_indexed": 19796,
+         "nodes": 352634,
+         "edges": 2342053,
+         "parse_partial_count": 149,
+         "parse_unusable_count": 20,
+         "not_indexed_files_count": 717,
+         "skipped_count": 0,
+         "unresolved_calls_count": 9946
+        },
+        "incremental_log": []
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 1716.9,
+        "ms_min": 1713.4,
+        "ms_max": 1963.4,
+        "rc": 0,
+        "total_case_insensitive": 11,
+        "rows": 11,
+        "exact_case_name": 11
+       },
+       "refs": {
+        "ms_median": 1720.0,
+        "ms_min": 1713.2,
+        "ms_max": 1960.6,
+        "rc": 0,
+        "status": "ambiguous",
+        "matches": 11,
+        "first_qn": "bench-work-vscode-cbm.extensions.markdown-language-features.src.preview.markdownEditorRpc.IDisposable",
+        "kind": "resolved call edges (trace_path inbound, bare name)"
+       },
+       "refs_first_suggestion": {
+        "ms": 2705.0,
+        "qn": "bench-work-vscode-cbm.extensions.markdown-language-features.src.preview.markdownEditorRpc.IDisposable",
+        "status": "ok",
+        "callers_total": 0
+       }
+      },
+      "start_health": {
+       "t": 1798158038.1779287,
+       "avail_gb": 29.7,
+       "swap_gb": 8.0,
+       "psi60": 0.0,
+       "load1": 2.7,
+       "pswpin": 1472928,
+       "pswpout": 7020221
+      },
+      "order": [
+       "cg",
+       "cbm",
+       "bci"
+      ]
+     }
+    ]
+   },
+   "summary": {
+    "bci": {
+     "rounds_ok": 1,
+     "rounds_total": 1,
+     "full_wall_s": {
+      "median": 2.147,
+      "min": 2.147,
+      "max": 2.147,
+      "n": 1
+     },
+     "full_cpu_s": {
+      "median": 2.119,
+      "min": 2.119,
+      "max": 2.119,
+      "n": 1
+     },
+     "full_peak_rss_mb": {
+      "median": 216.3,
+      "min": 216.3,
+      "max": 216.3,
+      "n": 1
+     },
+     "full_peak_threads": {
+      "median": 1,
+      "min": 1,
+      "max": 1,
+      "n": 1
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 1
+     },
+     "index_mb": {
+      "median": 80.5,
+      "min": 80.5,
+      "max": 80.5,
+      "n": 1
+     },
+     "upd_walk_wall_s": {
+      "median": 0.092,
+      "min": 0.092,
+      "max": 0.092,
+      "n": 1
+     },
+     "upd_walk_cpu_s": {
+      "median": 0.067,
+      "min": 0.067,
+      "max": 0.067,
+      "n": 1
+     },
+     "upd_walk_peak_rss_mb": {
+      "median": 89.1,
+      "min": 89.1,
+      "max": 89.1,
+      "n": 1
+     },
+     "upd_told_path_wall_s": {
+      "median": 0.048,
+      "min": 0.048,
+      "max": 0.048,
+      "n": 1
+     },
+     "upd_told_path_cpu_s": {
+      "median": 0.023,
+      "min": 0.023,
+      "max": 0.023,
+      "n": 1
+     },
+     "upd_told_path_peak_rss_mb": {
+      "median": 84.8,
+      "min": 84.8,
+      "max": 84.8,
+      "n": 1
+     },
+     "find_ms": {
+      "median": 2.1,
+      "min": 2.1,
+      "max": 2.1,
+      "n": 1
+     },
+     "find_counts": {
+      "hits": 11
+     },
+     "refs_ms": {
+      "median": 23.1,
+      "min": 23.1,
+      "max": 23.1,
+      "n": 1
+     },
+     "refs_counts": {
+      "hits": 6112,
+      "kind": "lexical name matches"
+     }
+    },
+    "cg": {
+     "rounds_ok": 2,
+     "rounds_total": 2,
+     "full_wall_s": {
+      "median": 188.07,
+      "min": 187.485,
+      "max": 188.654,
+      "n": 2
+     },
+     "full_cpu_s": {
+      "median": 748.39,
+      "min": 745.781,
+      "max": 751.0,
+      "n": 2
+     },
+     "full_peak_rss_mb": {
+      "median": 9544.3,
+      "min": 9532.2,
+      "max": 9556.4,
+      "n": 2
+     },
+     "full_peak_threads": {
+      "median": 21.0,
+      "min": 21,
+      "max": 21,
+      "n": 2
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 2
+     },
+     "index_mb": {
+      "median": 2609.8,
+      "min": 2609.8,
+      "max": 2609.8,
+      "n": 2
+     },
+     "upd_sync_wall_s": {
+      "median": 42.934,
+      "min": 42.781,
+      "max": 43.088,
+      "n": 2
+     },
+     "upd_sync_cpu_s": {
+      "median": 49.993,
+      "min": 49.84,
+      "max": 50.147,
+      "n": 2
+     },
+     "upd_sync_peak_rss_mb": {
+      "median": 2401.7,
+      "min": 2360.3,
+      "max": 2443.1,
+      "n": 2
+     },
+     "find_ms": {
+      "median": 144.85,
+      "min": 140.9,
+      "max": 148.8,
+      "n": 2
+     },
+     "find_counts": {
+      "returned": 4534,
+      "exact_name": 11
+     },
+     "refs_ms": {
+      "median": 677.0,
+      "min": 668.3,
+      "max": 685.7,
+      "n": 2
+     },
+     "refs_counts": {
+      "callers": 4560,
+      "definitions": 11,
+      "ambiguous": true,
+      "kind": "resolved call edges"
+     }
+    },
+    "cbm": {
+     "rounds_ok": 2,
+     "rounds_total": 2,
+     "full_wall_s": {
+      "median": 67.321,
+      "min": 66.36,
+      "max": 68.282,
+      "n": 2
+     },
+     "full_cpu_s": {
+      "median": 634.965,
+      "min": 629.88,
+      "max": 640.05,
+      "n": 2
+     },
+     "full_peak_rss_mb": {
+      "median": 5435.75,
+      "min": 5418.5,
+      "max": 5453.0,
+      "n": 2
+     },
+     "full_peak_threads": {
+      "median": 37.0,
+      "min": 37,
+      "max": 37,
+      "n": 2
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 2
+     },
+     "index_mb": {
+      "median": 2104.6,
+      "min": 2104.4,
+      "max": 2104.8,
+      "n": 2
+     },
+     "upd_reindex_default_wall_s": {
+      "median": 192.64,
+      "min": 181.44,
+      "max": 203.84,
+      "n": 2
+     },
+     "upd_reindex_default_cpu_s": {
+      "median": 526.44,
+      "min": 497.85,
+      "max": 555.03,
+      "n": 2
+     },
+     "upd_reindex_default_peak_rss_mb": {
+      "median": 4674.0,
+      "min": 4597.6,
+      "max": 4750.4,
+      "n": 2
+     },
+     "find_ms": {
+      "median": 1716.15,
+      "min": 1715.4,
+      "max": 1716.9,
+      "n": 2
+     },
+     "find_counts": {
+      "total_case_insensitive": 11,
+      "rows": 11,
+      "exact_case_name": 11
+     },
+     "refs_ms": {
+      "median": 1720.5,
+      "min": 1720.0,
+      "max": 1721.0,
+      "n": 2
+     },
+     "refs_counts": {
+      "status": "ambiguous",
+      "matches": 11,
+      "kind": "resolved call edges (trace_path inbound, bare name)"
+     }
+    }
+   }
+  }
+ },
+ "idle": {}
+}

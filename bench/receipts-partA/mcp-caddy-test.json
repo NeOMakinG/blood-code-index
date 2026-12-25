@@ -1,0 +1,792 @@
+{
+ "meta": {
+  "started": "2026-12-25T01:26:03",
+  "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+  "cores": 32,
+  "mem_total_mb": 125125.7,
+  "kernel": "7.0.0-48-generic",
+  "versions": {
+   "codegraph": "1.6.7",
+   "cbm": "codebase-memory-mcp 0.13.0",
+   "bci_binary_bytes": 446200
+  },
+  "rounds": 1,
+  "repos": [
+   "caddy"
+  ],
+  "repo_specs": {
+   "caddy": {
+    "sym": "Provision",
+    "edit": "caddy.go",
+    "cmt": "//"
+   }
+  },
+  "notes": [
+   ".git excluded from all scratch copies",
+   "tool order rotated every round; each tool has its own scratch copy",
+   "full index deletes the tool's index first (bci .bci, codegraph .codegraph, cbm per-project db)",
+   "update = append one comment line to the edit file, then run the update command",
+   "queries: 1 warm-up + 10 timed process launches; cbm CLI spawns a short-lived daemon per call",
+   "codegraph timing uses --json --limit 100000 (full result set); cbm search uses ^SYM$ (case-insensitive regex)",
+   "refs counts are NOT comparable: bci = lexical name matches; codegraph callers / cbm trace_path = resolved call edges"
+  ],
+  "commands": {
+   "bci": [
+    "bci index DIR",
+    "bci index DIR FILE",
+    "bci find SYM DIR",
+    "bci refs SYM DIR"
+   ],
+   "codegraph": [
+    "codegraph init -y DIR",
+    "codegraph sync DIR",
+    "codegraph query SYM --json --limit 100000 (cwd=DIR)",
+    "codegraph callers SYM --json --limit 100000 (cwd=DIR)",
+    "codegraph serve --mcp -p DIR"
+   ],
+   "cbm": [
+    "cbm cli --quiet index_repository {repo_path}",
+    "cbm cli --quiet search_graph {name_pattern:^SYM$,project,limit}",
+    "cbm cli --quiet trace_path {function_name:SYM,direction:inbound,project}",
+    "cbm (no args, MCP stdio)"
+   ]
+  }
+ },
+ "install": {
+  "codegraph": {
+   "unpacked_mb": 295.9,
+   "archive_mb": [
+    62.2
+   ]
+  },
+  "cbm": {
+   "unpacked_mb": 336.9,
+   "archive_mb": [
+    48.6
+   ]
+  },
+  "bci": {
+   "binary_mb": 0.426
+  }
+ },
+ "repos": {
+  "caddy": {
+   "rounds": {
+    "bci": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 29.2,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.07,
+        "load1_before": 3.6,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 29.2,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 0.112,
+       "cpu_s": 0.041,
+       "cpu_sampled_s": 0,
+       "cpu_rusage_root_s": 0.041,
+       "peak_rss_mb": 4.8,
+       "kernel_maxrss_root_mb": 4.8,
+       "sampled_tree_peak_mb": 0.0,
+       "peak_threads": 0,
+       "peak_procs": 0,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [],
+       "loadavg1": 3.6,
+       "index_mb": 1.4,
+       "info": {
+        "files": 438,
+        "skipped": 0
+       },
+       "tail": "mode=full files=438 changed=438 removed=0 reused=0 skipped=0 written_bytes=1478217 gen=1 ms=86\n"
+      },
+      "update": {
+       "walk": {
+        "health": {
+         "avail_gb_before": 29.2,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.07,
+         "load1_before": 3.6,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.2,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.025,
+        "cpu_s": 0.004,
+        "cpu_sampled_s": 0,
+        "cpu_rusage_root_s": 0.004,
+        "peak_rss_mb": 3.7,
+        "kernel_maxrss_root_mb": 3.7,
+        "sampled_tree_peak_mb": 0.0,
+        "peak_threads": 0,
+        "peak_procs": 0,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [],
+        "loadavg1": 3.6,
+        "tail": "mode=delta files=438 changed=1 removed=0 reused=437 skipped=0 written_bytes=8528 gen=2 ms=1\n"
+       },
+       "told_path": {
+        "health": {
+         "avail_gb_before": 29.2,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.07,
+         "load1_before": 3.6,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 29.2,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.026,
+        "cpu_s": 0.003,
+        "cpu_sampled_s": 0,
+        "cpu_rusage_root_s": 0.003,
+        "peak_rss_mb": 3.8,
+        "kernel_maxrss_root_mb": 3.8,
+        "sampled_tree_peak_mb": 0.0,
+        "peak_threads": 0,
+        "peak_procs": 0,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [],
+        "loadavg1": 3.6,
+        "tail": "mode=delta files=438 changed=1 removed=0 reused=0 skipped=0 written_bytes=8528 gen=3 ms=0\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 1.2,
+        "ms_min": 0.8,
+        "ms_max": 1.8,
+        "rc": 0,
+        "hits": 106
+       },
+       "refs": {
+        "ms_median": 1.0,
+        "ms_min": 0.9,
+        "ms_max": 2.1,
+        "rc": 0,
+        "hits": 308,
+        "kind": "lexical name matches"
+       }
+      },
+      "start_health": {
+       "t": 1798158368.2718537,
+       "avail_gb": 29.2,
+       "swap_gb": 8.0,
+       "psi60": 0.07,
+       "load1": 3.6,
+       "pswpin": 1473180,
+       "pswpout": 7026031
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     }
+    ],
+    "cg": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 28.7,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.07,
+        "load1_before": 3.5,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 28.9,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 2.306,
+       "cpu_s": 7.127,
+       "cpu_sampled_s": 0,
+       "cpu_rusage_root_s": 7.127,
+       "peak_rss_mb": 592.8,
+       "kernel_maxrss_root_mb": 592.8,
+       "sampled_tree_peak_mb": 0.0,
+       "peak_threads": 0,
+       "peak_procs": 0,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [],
+       "loadavg1": 3.6,
+       "index_mb": 37.2,
+       "info": {
+        "files": 457,
+        "nodes": 9971,
+        "edges": 29954
+       },
+       "tail": "ialized in <work>/caddy-cg\n\u2502\nScanning files...\nParsing code...\nResolving refs...\nLinking dynamic dispatch...\n\u2502\n\u25c6  Indexed 457 files\n\u2502\n\u25cf  9,971 nodes, 29,954 edges in 2.0s\n\u2502\n\u2514  Done\n\n"
+      },
+      "update": {
+       "sync": {
+        "health": {
+         "avail_gb_before": 28.9,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.06,
+         "load1_before": 3.6,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 28.8,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 0.875,
+        "cpu_s": 1.269,
+        "cpu_sampled_s": 0,
+        "cpu_rusage_root_s": 1.269,
+        "peak_rss_mb": 226.4,
+        "kernel_maxrss_root_mb": 226.4,
+        "sampled_tree_peak_mb": 0.0,
+        "peak_threads": 0,
+        "peak_procs": 0,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [],
+        "loadavg1": 3.6,
+        "tail": "\u250c  Syncing CodeGraph\n\u2502\nScanning files...\nParsing code...\nResolving refs...\nLinking dynamic dispatch...\n\u2502\n\u25c6  Synced 1 changed files\n\u2502\n\u25cf  Modified: 1 \u2014 87 nodes in 715ms\n\u2502\n\u25cf  Resolved 0 pending references (6 unresolved)\n\u2502\n\u2514  Done\n\n"
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 66.8,
+        "ms_min": 63.4,
+        "ms_max": 70.3,
+        "rc": 0,
+        "returned": 216,
+        "exact_name": 107
+       },
+       "refs": {
+        "ms_median": 80.1,
+        "ms_min": 75.0,
+        "ms_max": 86.0,
+        "rc": 0,
+        "callers": 146,
+        "definitions": 107,
+        "ambiguous": true,
+        "kind": "resolved call edges"
+       }
+      },
+      "start_health": {
+       "t": 1798158373.7855937,
+       "avail_gb": 28.7,
+       "swap_gb": 8.0,
+       "psi60": 0.07,
+       "load1": 3.5,
+       "pswpin": 1473186,
+       "pswpout": 7026031
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     }
+    ],
+    "cbm": [
+     {
+      "round": 0,
+      "full": {
+       "health": {
+        "avail_gb_before": 28.7,
+        "swap_used_gb_before": 8.0,
+        "psi_avg60_before": 0.05,
+        "load1_before": 3.4,
+        "swapin_pages": 0,
+        "swapout_pages": 0,
+        "avail_gb_after": 28.7,
+        "oom_events": [],
+        "swap_active": false
+       },
+       "needs_more_than_limit": false,
+       "rc": 0,
+       "wall_s": 1.739,
+       "cpu_s": 8.05,
+       "cpu_sampled_s": 8.05,
+       "cpu_rusage_root_s": 0.22,
+       "peak_rss_mb": 542.3,
+       "kernel_maxrss_root_mb": 17.6,
+       "sampled_tree_peak_mb": 542.3,
+       "peak_threads": 34,
+       "peak_procs": 1,
+       "settle_s": 0.0,
+       "killed_leftovers": 0,
+       "procs": [
+        "<tools>/cbm/x/codebase-memory-mcp cli --index-worker"
+       ],
+       "loadavg1": 3.5,
+       "index_mb": 45.0,
+       "info": {
+        "project": "bench-work-caddy-cbm",
+        "status": "indexed",
+        "files_indexed": 481,
+        "nodes": 8269,
+        "edges": 42673,
+        "parse_partial_count": 2,
+        "parse_unusable_count": 1,
+        "not_indexed_files_count": 0,
+        "skipped_count": 0,
+        "unresolved_calls_count": 392
+       },
+       "tail": "l=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\nlevel=warn msg=daemon.private_dir_group_writable_ancestor mode=0775\n"
+      },
+      "update": {
+       "reindex_default": {
+        "health": {
+         "avail_gb_before": 28.7,
+         "swap_used_gb_before": 8.0,
+         "psi_avg60_before": 0.05,
+         "load1_before": 3.5,
+         "swapin_pages": 0,
+         "swapout_pages": 0,
+         "avail_gb_after": 28.7,
+         "oom_events": [],
+         "swap_active": false
+        },
+        "needs_more_than_limit": false,
+        "rc": 0,
+        "wall_s": 1.491,
+        "cpu_s": 1.49,
+        "cpu_sampled_s": 1.49,
+        "cpu_rusage_root_s": 0.22,
+        "peak_rss_mb": 171.7,
+        "kernel_maxrss_root_mb": 17.3,
+        "sampled_tree_peak_mb": 171.7,
+        "peak_threads": 34,
+        "peak_procs": 1,
+        "settle_s": 0.0,
+        "killed_leftovers": 0,
+        "procs": [
+         "<tools>/cbm/x/codebase-memory-mcp cli --index-worker"
+        ],
+        "loadavg1": 3.5,
+        "info": {
+         "project": "bench-work-caddy-cbm",
+         "status": "indexed",
+         "files_indexed": 481,
+         "nodes": 8269,
+         "edges": 42673,
+         "parse_partial_count": 2,
+         "parse_unusable_count": 1,
+         "not_indexed_files_count": 0,
+         "skipped_count": 0,
+         "unresolved_calls_count": 392
+        },
+        "incremental_log": []
+       }
+      },
+      "queries": {
+       "find": {
+        "ms_median": 1714.1,
+        "ms_min": 1709.5,
+        "ms_max": 1969.3,
+        "rc": 0,
+        "total_case_insensitive": 111,
+        "rows": 111,
+        "exact_case_name": 107
+       },
+       "refs": {
+        "ms_median": 1721.7,
+        "ms_min": 1703.1,
+        "ms_max": 1960.4,
+        "rc": 0,
+        "status": "ambiguous",
+        "matches": 107,
+        "first_qn": "bench-work-caddy-cbm.modules.caddyhttp.templates.Templates.Provision",
+        "kind": "resolved call edges (trace_path inbound, bare name)"
+       },
+       "refs_first_suggestion": {
+        "ms": 1726.5,
+        "qn": "bench-work-caddy-cbm.modules.caddyhttp.templates.Templates.Provision",
+        "status": "ok",
+        "callers_total": 0
+       }
+      },
+      "start_health": {
+       "t": 1798158383.8158908,
+       "avail_gb": 28.7,
+       "swap_gb": 8.0,
+       "psi60": 0.06,
+       "load1": 3.4,
+       "pswpin": 1473246,
+       "pswpout": 7026031
+      },
+      "order": [
+       "bci",
+       "cg",
+       "cbm"
+      ]
+     }
+    ]
+   },
+   "summary": {
+    "bci": {
+     "rounds_ok": 1,
+     "rounds_total": 1,
+     "full_wall_s": {
+      "median": 0.112,
+      "min": 0.112,
+      "max": 0.112,
+      "n": 1
+     },
+     "full_cpu_s": {
+      "median": 0.041,
+      "min": 0.041,
+      "max": 0.041,
+      "n": 1
+     },
+     "full_peak_rss_mb": {
+      "median": 4.8,
+      "min": 4.8,
+      "max": 4.8,
+      "n": 1
+     },
+     "full_peak_threads": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 1
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 1
+     },
+     "index_mb": {
+      "median": 1.4,
+      "min": 1.4,
+      "max": 1.4,
+      "n": 1
+     },
+     "upd_walk_wall_s": {
+      "median": 0.025,
+      "min": 0.025,
+      "max": 0.025,
+      "n": 1
+     },
+     "upd_walk_cpu_s": {
+      "median": 0.004,
+      "min": 0.004,
+      "max": 0.004,
+      "n": 1
+     },
+     "upd_walk_peak_rss_mb": {
+      "median": 3.7,
+      "min": 3.7,
+      "max": 3.7,
+      "n": 1
+     },
+     "upd_told_path_wall_s": {
+      "median": 0.026,
+      "min": 0.026,
+      "max": 0.026,
+      "n": 1
+     },
+     "upd_told_path_cpu_s": {
+      "median": 0.003,
+      "min": 0.003,
+      "max": 0.003,
+      "n": 1
+     },
+     "upd_told_path_peak_rss_mb": {
+      "median": 3.8,
+      "min": 3.8,
+      "max": 3.8,
+      "n": 1
+     },
+     "find_ms": {
+      "median": 1.2,
+      "min": 1.2,
+      "max": 1.2,
+      "n": 1
+     },
+     "find_counts": {
+      "hits": 106
+     },
+     "refs_ms": {
+      "median": 1.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 1
+     },
+     "refs_counts": {
+      "hits": 308,
+      "kind": "lexical name matches"
+     }
+    },
+    "cg": {
+     "rounds_ok": 1,
+     "rounds_total": 1,
+     "full_wall_s": {
+      "median": 2.306,
+      "min": 2.306,
+      "max": 2.306,
+      "n": 1
+     },
+     "full_cpu_s": {
+      "median": 7.127,
+      "min": 7.127,
+      "max": 7.127,
+      "n": 1
+     },
+     "full_peak_rss_mb": {
+      "median": 592.8,
+      "min": 592.8,
+      "max": 592.8,
+      "n": 1
+     },
+     "full_peak_threads": {
+      "median": 0,
+      "min": 0,
+      "max": 0,
+      "n": 1
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 1
+     },
+     "index_mb": {
+      "median": 37.2,
+      "min": 37.2,
+      "max": 37.2,
+      "n": 1
+     },
+     "upd_sync_wall_s": {
+      "median": 0.875,
+      "min": 0.875,
+      "max": 0.875,
+      "n": 1
+     },
+     "upd_sync_cpu_s": {
+      "median": 1.269,
+      "min": 1.269,
+      "max": 1.269,
+      "n": 1
+     },
+     "upd_sync_peak_rss_mb": {
+      "median": 226.4,
+      "min": 226.4,
+      "max": 226.4,
+      "n": 1
+     },
+     "find_ms": {
+      "median": 66.8,
+      "min": 66.8,
+      "max": 66.8,
+      "n": 1
+     },
+     "find_counts": {
+      "returned": 216,
+      "exact_name": 107
+     },
+     "refs_ms": {
+      "median": 80.1,
+      "min": 80.1,
+      "max": 80.1,
+      "n": 1
+     },
+     "refs_counts": {
+      "callers": 146,
+      "definitions": 107,
+      "ambiguous": true,
+      "kind": "resolved call edges"
+     }
+    },
+    "cbm": {
+     "rounds_ok": 1,
+     "rounds_total": 1,
+     "full_wall_s": {
+      "median": 1.739,
+      "min": 1.739,
+      "max": 1.739,
+      "n": 1
+     },
+     "full_cpu_s": {
+      "median": 8.05,
+      "min": 8.05,
+      "max": 8.05,
+      "n": 1
+     },
+     "full_peak_rss_mb": {
+      "median": 542.3,
+      "min": 542.3,
+      "max": 542.3,
+      "n": 1
+     },
+     "full_peak_threads": {
+      "median": 34,
+      "min": 34,
+      "max": 34,
+      "n": 1
+     },
+     "full_settle_s": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 1
+     },
+     "index_mb": {
+      "median": 45.0,
+      "min": 45.0,
+      "max": 45.0,
+      "n": 1
+     },
+     "upd_reindex_default_wall_s": {
+      "median": 1.491,
+      "min": 1.491,
+      "max": 1.491,
+      "n": 1
+     },
+     "upd_reindex_default_cpu_s": {
+      "median": 1.49,
+      "min": 1.49,
+      "max": 1.49,
+      "n": 1
+     },
+     "upd_reindex_default_peak_rss_mb": {
+      "median": 171.7,
+      "min": 171.7,
+      "max": 171.7,
+      "n": 1
+     },
+     "find_ms": {
+      "median": 1714.1,
+      "min": 1714.1,
+      "max": 1714.1,
+      "n": 1
+     },
+     "find_counts": {
+      "total_case_insensitive": 111,
+      "rows": 111,
+      "exact_case_name": 107
+     },
+     "refs_ms": {
+      "median": 1721.7,
+      "min": 1721.7,
+      "max": 1721.7,
+      "n": 1
+     },
+     "refs_counts": {
+      "status": "ambiguous",
+      "matches": 107,
+      "kind": "resolved call edges (trace_path inbound, bare name)"
+     }
+    }
+   }
+  }
+ },
+ "idle": {
+  "caddy": {
+   "bci": [
+    {
+     "round": 0,
+     "init_ok": true,
+     "query_ok": true,
+     "mcp_call_ms": {
+      "median": 2.4,
+      "min": 2.3,
+      "max": 2.7,
+      "tool": "find_definition"
+     },
+     "after_handshake": {
+      "rss_mb": 12.8,
+      "procs": 1,
+      "threads": 1
+     },
+     "idle_10s": {
+      "rss_mb": 12.8,
+      "procs": 1,
+      "threads": 1
+     },
+     "peak_rss_mb": 12.8,
+     "procs": [
+      "<repo>/bench/eval/bci_mcp.py <tools>/bci-bin/bci"
+     ]
+    }
+   ],
+   "cg": [
+    {
+     "round": 0,
+     "init_ok": true,
+     "query_ok": true,
+     "mcp_call_ms": {
+      "median": 21.3,
+      "min": 18.9,
+      "max": 26.7,
+      "tool": "codegraph_explore"
+     },
+     "after_handshake": {
+      "rss_mb": 74.1,
+      "procs": 1,
+      "threads": 7
+     },
+     "idle_10s": {
+      "rss_mb": 74.1,
+      "procs": 1,
+      "threads": 7
+     },
+     "peak_rss_mb": 74.1,
+     "procs": [
+      "sh <tools>/codegraph/x/codegraph-linux-x64/bin/codegraph serve"
+     ]
+    }
+   ],
+   "cbm": [
+    {
+     "round": 0,
+     "init_ok": true,
+     "query_ok": true,
+     "mcp_call_ms": {
+      "median": 12.9,
+      "min": 12.2,
+      "max": 13.5,
+      "tool": "search_graph"
+     },
+     "after_handshake": {
+      "rss_mb": 18.8,
+      "procs": 1,
+      "threads": 4
+     },
+     "idle_10s": {
+      "rss_mb": 18.8,
+      "procs": 1,
+      "threads": 4
+     },
+     "peak_rss_mb": 18.8,
+     "procs": [
+      "<tools>/cbm/x/codebase-memory-mcp"
+     ]
+    }
+   ]
+  }
+ },
+ "leftover_tool_processes_killed_at_end": 1,
+ "finished": "2026-12-25T01:28:12"
+}
