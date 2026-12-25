@@ -36,5 +36,17 @@ it is not scored as wrong on vscode.
 
 Also reported next to the result: index build time and memory per tool (not part of the token count).
 
+## bci build used (frozen)
+
+Commit `41b0ad6` (`refs --context`, `--limit`). The bci arm uses `bench/eval/bci_mcp.py` at that commit: `find_references`
+runs `bci refs NAME DIR --fresh --context` (200 hits by default, with an explicit "N more" line) and `find_definition` runs
+`bci find`. No change to bci or its output after this commit until the stage-1 result is reported.
+
+Disclosure: this output change was made AFTER the stage-1 tasks were written and pushed (b19ec06). It was motivated by two
+pilot tasks (flask-3-callers and tokio-3-callers), where the agent had to read each hit to find the calling function.
+Four task kinds (locate, refs, callers, callpath) are shared between the pilot and stage 1, so the change is not
+independent of the stage-1 question type. It was checked once on the pilot tasks (the output names the truth callers
+directly) and not tuned against any stage-1 symbol; stage-1 names were excluded from the validation samples.
+
 Limit of this task set: all 9 tasks give the agent the symbol's name, so they say nothing about finding code from a
 description.
