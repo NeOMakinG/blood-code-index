@@ -22,16 +22,36 @@ pub const K_CONST: u8 = 7u8
 @derive(Copy)
 pub struct Tok { s: u32, e: u32, line: u32, kind: u8 }
 
+/// Structure-token kinds (`Scan.toks`): identifiers and literals. Every other token is one
+/// punctuation byte or digit, whose kind is the byte itself.
+pub const T_ID: u8 = 1u8
+pub const T_LIT: u8 = 2u8      // complete literal on one line
+pub const T_CLOSE: u8 = 3u8    // end of a T_OPEN literal
+pub const T_OPEN: u8 = 4u8     // start of a template, JSX element or multi-line string
+pub const T_RAW: u8 = 5u8      // raw identifier `r#name` (the range is the name's)
+
 /// Scan output: definitions and every identifier occurrence outside comments and strings.
-pub struct Scan { defs: Vec<Tok>, idents: Vec<Tok> }
+///
+/// With `want` set the scanner also emits `toks`, the file's structure tokens, for the extent scan
+/// (extent.blood), and lexes JSX elements properly instead of as operators and stray quotes.
+/// `broken` is then set when the text cannot be what the scanner took it for (an unterminated
+/// string, comment or element). `defs` and `idents` are only meaningful for the index when `want`
+/// is off: that path is what defines the index contents.
+pub struct Scan { defs: Vec<Tok>, idents: Vec<Tok>, toks: Vec<Tok>, want: bool, broken: bool }
 
 pub fn Scan.new() -> Scan {
-    Scan { defs: [], idents: [] }
+    Scan { defs: [], idents: [], toks: [], want: false, broken: false }
 }
 
 pub fn Scan.clear(mut sc: Scan) {
     sc.defs.clear()
     sc.idents.clear()
+    sc.toks.clear()
+    sc.broken = false
+}
+
+priv fn put_tok(mut sc: Scan, s: u64, e: u64, line: u32, kind: u8) {
+    if sc.want { sc.toks.push(Tok { s: s.to_u32(), e: e.to_u32(), line, kind }) }
 }
 
 /// Language for a file name by extension.
@@ -231,6 +251,61 @@ priv fn skip_interp(src: [u8], k: u64, le: u64) -> u64 {
     le
 }
 
+/// Whether `<name` at `k` (in expression position) opens a JSX element rather than a TypeScript type
+/// assertion or the type parameters of an arrow function.
+priv fn jsx_start(src: [u8], k: u64, mut tags: ClosingTags) -> bool {
+    let n: u64 = src.len()
+    let j: u64 = k + 1
+    if j < n && src[j] == 62u8 { return true }
+    if j >= n || !is_id_start(src[j]) { return false }
+    while j < n && (is_id(src[j]) || src[j] == 46u8 || src[j] == 45u8 || (src[j] == 58u8 && j + 1 < n && is_id_start(src[j + 1]))) { j += 1 }
+    let e: u64 = j
+    if word_is(src, k + 1, e, "const") || word_is(src, k + 1, e, "keyof") || word_is(src, k + 1, e, "typeof") || word_is(src, k + 1, e, "readonly") || word_is(src, k + 1, e, "unique") { return false }
+    while j < n && (is_ws(src[j]) || src[j] == 10u8) { j += 1 }
+    if j >= n { return false }
+    if src[j] == 47u8 || src[j] == 123u8 { return true }
+    if is_id_start(src[j]) {
+        let w: u64 = j
+        while w < n && is_id(src[w]) { w += 1 }
+        return !word_is(src, j, w, "extends")
+    }
+    if src[j] != 62u8 { return false }
+    // `<name>`: an element exactly when a closing tag of that name follows
+    if !tags.ready { tags.fill(src) }
+    let nm = std.text.from_utf8_slice(src[k + 1..e]) catch { std.Malformed { .. } => return false }
+    match tags.last.lookup(nm) { .Some(at) => at > k, .None => false }
+}
+
+priv fn is_tag_byte(c: u8) -> bool { is_id(c) || c == 46u8 || c == 45u8 || c == 58u8 }
+
+/// Offset of the last `</name` for every name, collected on first use so that a file is searched
+/// for closing tags once and not once per `<T>`.
+priv struct ClosingTags { ready: bool, last: Map<str, u64> }
+
+priv fn ClosingTags.fill(mut t: ClosingTags, src: [u8]) {
+    t.ready = true
+    let n: u64 = src.len()
+    let i: u64 = 0
+    while i + 2 < n {
+        if src[i] != 60u8 || src[i + 1] != 47u8 { i += 1; continue }
+        let e: u64 = i + 2
+        while e < n && is_tag_byte(src[e]) { e += 1 }
+        let nm = std.text.from_utf8_slice(src[i + 2..e]) catch { std.Malformed { .. } => "" }
+        t.last.insert(nm.clone(), i)
+        i = e
+    }
+}
+
+/// Whether another `/` follows on the line after the `/` at `k`: only then can it open a regex.
+priv fn slash_follows(src: [u8], k: u64, le: u64) -> bool {
+    for j in k + 1..le { if src[j] == 47u8 { return true } }
+    false
+}
+
+/// JSX lexing state saved while inside a `{...}` hole: brace depth of the hole, mode, open elements.
+@derive(Copy)
+priv struct JsxHole { bd: u32, mode: u8, depth: u32, closing: bool }
+
 /// Scans `src` for definitions and identifiers, appending to `out`.
 pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
     let n: u64 = src.len()
@@ -261,6 +336,18 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
     let cand_e: u64 = 0
     let in_raw: bool = false     // template / raw backtick string
     let line_start: u64 = 0
+    // JSX state, used only when `out.want`: 0 = code, 1 = inside a tag, 2 = between tags (text)
+    let jm: u8 = 0u8
+    let jdepth: u32 = 0u32
+    let jclosing: bool = false
+    let jquote: u8 = 0u8
+    let holes: Vec<JsxHole> = []
+    let tags = ClosingTags { ready: false, last: Map.new() }
+    // what a `/` may follow, also only when `out.want`
+    let heads: Vec<bool> = []        // per open `(`: is it the head of an if/while/for/with?
+    let after_head: bool = false     // the last `)` closed such a head: a statement follows
+    let head_word: bool = false      // the last token is if/while/for/with
+    let maybe_word: bool = false     // the last token is an operator or a plain name (`of`, `yield`)
     // precompute whether the current line ends with '{'
     let le: u64 = 0
     if n >= 3 && src[0] == 239u8 && src[1] == 187u8 && src[2] == 191u8 { i = 3; line_start = 3 }
@@ -304,24 +391,71 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
             if c == 34u8 {
                 let h: u64 = 0
                 while h < rs_h && i + 1 + h < n && src[i + 1 + h] == 35u8 { h += 1 }
-                if h == rs_h { in_rs = false; i += 1 + rs_h; continue }
+                if h == rs_h { put_tok(mut out, i, i + 1, line, T_CLOSE); in_rs = false; i += 1 + rs_h; continue }
             }
             i += 1
             continue
         }
         if in_str != 0u8 {
-            if c == 92u8 && i + 1 < n && src[i + 1] != 10u8 { i += 2 } else if c == in_str { in_str = 0u8; i += 1 } else { i += 1 }
+            if c == 92u8 && i + 1 < n && src[i + 1] != 10u8 { i += 2 } else if c == in_str { put_tok(mut out, i, i + 1, line, T_CLOSE); in_str = 0u8; i += 1 } else { i += 1 }
             continue
         }
         if in_tq != 0u8 {
             let q: u8 = if in_tq == 1u8 { 34u8 } else { 39u8 }
-            if c == 92u8 && i + 1 < n && src[i + 1] != 10u8 { i += 2 } else if c == q && i + 2 < n && src[i + 1] == q && src[i + 2] == q { in_tq = 0u8; i += 3 } else { i += 1 }
+            if c == 92u8 && i + 1 < n && src[i + 1] != 10u8 { i += 2 } else if c == q && i + 2 < n && src[i + 1] == q && src[i + 2] == q { put_tok(mut out, i, i + 3, line, T_CLOSE); in_tq = 0u8; i += 3 } else { i += 1 }
             continue
         }
         if in_raw {
             if c == 92u8 && lang == LANG_JS && i + 1 < n && src[i + 1] != 10u8 { i += 2; continue }
-            if c == 36u8 && lang == LANG_JS && i + 1 < n && src[i + 1] == 123u8 { tstack.push(bd); in_raw = false; prev_sig = 123u8; prev_word_regex = false; i += 2; continue }
-            if c == 96u8 { in_raw = false; prev_sig = 34u8 }
+            if c == 36u8 && lang == LANG_JS && i + 1 < n && src[i + 1] == 123u8 { put_tok(mut out, i + 1, i + 2, line, 123u8); tstack.push(bd); in_raw = false; prev_sig = 123u8; prev_word_regex = false; i += 2; continue }
+            if c == 96u8 { put_tok(mut out, i, i + 1, line, T_CLOSE); in_raw = false; prev_sig = 34u8 }
+            i += 1
+            continue
+        }
+        if jquote != 0u8 {
+            if c == jquote { jquote = 0u8 }
+            i += 1
+            continue
+        }
+        if jm != 0u8 {
+            if c == 123u8 {
+                put_tok(mut out, i, i + 1, line, 123u8)
+                bd += 1u32
+                holes.push(JsxHole { bd, mode: jm, depth: jdepth, closing: jclosing })
+                jm = 0u8
+                jdepth = 0u32
+                prev_sig = 123u8
+                prev_word_regex = false
+                prev_arrow = false
+            } else if jm == 2u8 {
+                if c == 60u8 {
+                    jclosing = i + 1 < n && src[i + 1] == 47u8
+                    if jclosing { i += 1 }
+                    jm = 1u8
+                }
+            } else if c == 34u8 || c == 39u8 {
+                jquote = c
+            } else if c == 47u8 && i + 1 < n && src[i + 1] == 42u8 {
+                in_block = true
+                block_depth = 1u32
+                i += 1
+            } else if c == 47u8 && i + 1 < n && src[i + 1] == 47u8 {
+                i = le
+                continue
+            } else if c == 60u8 {
+                out.broken = true   // type arguments on a tag: not handled
+            } else if c == 62u8 {
+                jm = 2u8
+                if jclosing { if jdepth > 0u32 { jdepth -= 1u32 } } else if src[i - 1] != 47u8 { jdepth += 1u32 }
+                if jdepth == 0u32 {
+                    jm = 0u8
+                    put_tok(mut out, i, i + 1, line, T_CLOSE)
+                    prev_sig = 41u8
+                    after_head = false
+                    prev_word_regex = false
+                    prev_arrow = false
+                }
+            }
             i += 1
             continue
         }
@@ -335,8 +469,35 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                 if src[i + 1] == 42u8 && lang != LANG_BLOOD { in_block = true; block_depth = 1u32; i += 2; continue }
             }
         }
-        if c == 47u8 && lang == LANG_JS && (regex_allowed(prev_sig, prev_word_regex) || prev_arrow || (prev_sig == 41u8 && i + 1 < le && (src[i + 1] == 91u8 || src[i + 1] == 94u8 || src[i + 1] == 92u8))) {
+        if out.want {
+            // literals leave these from the token before them
+            if prev_sig != 97u8 { prev_word_regex = false }
+            if prev_sig != 97u8 && prev_sig != 93u8 { maybe_word = false }
+            if prev_sig != 62u8 { prev_arrow = false }
+        }
+        if out.want && c == 60u8 && lang == LANG_JS && (regex_allowed(prev_sig, prev_word_regex) || prev_arrow) && jsx_start(src, i, mut tags) {
+            put_tok(mut out, i, i + 1, line, T_OPEN)
+            jm = 1u8
+            jdepth = 0u32
+            jclosing = false
+            i += 1
+            continue
+        }
+        let regex: bool = c == 47u8 && lang == LANG_JS && (regex_allowed(prev_sig, prev_word_regex) || prev_arrow || (prev_sig == 41u8 && i + 1 < le && (src[i + 1] == 91u8 || src[i + 1] == 94u8 || src[i + 1] == 92u8)))
+        if out.want && c == 47u8 && lang == LANG_JS {
+            // Brackets inside a regex must not be counted, so here the choice has to be certain. After
+            // `)` it is: a regex exactly when an if/while/for/with head was closed. After `}` (block or
+            // object?) and words that may be names it is not; then a possible regex makes the whole
+            // file unknown. `</` in code means that a JSX element was not recognised.
+            if prev_sig == 41u8 { regex = after_head }
+            else if maybe_word { regex = false; if slash_follows(src, i, le) { out.broken = true } }
+            else if !regex && (prev_sig == 125u8 || prev_sig == 62u8) { if slash_follows(src, i, le) { out.broken = true } }
+            else if prev_sig == 60u8 { out.broken = true }
+            if regex && !slash_follows(src, i, le) { out.broken = true }
+        }
+        if regex {
             lead = false
+            put_tok(mut out, i, i + 1, line, T_LIT)
             i += 1
             let cls: bool = false
             while i < le {
@@ -346,6 +507,7 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                 i += 1
             }
             prev_sig = 41u8
+            after_head = false
             continue
         }
         // strings
@@ -356,14 +518,15 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                 let hs: u64 = 0
                 while hs < i && src[i - 1 - hs] == 35u8 { hs += 1 }
                 if i >= hs + 1 && src[i - 1 - hs] == 114u8 && (i == hs + 1 || !is_id(src[i - 2 - hs]) || src[i - 2 - hs] == 98u8 || src[i - 2 - hs] == 99u8) {
+                    put_tok(mut out, i, i + 1, line, T_OPEN)
                     in_rs = true
                     rs_h = hs
                     i += 1
                     continue
                 }
             }
-            if (lang == LANG_PY || lang == LANG_BLOOD) && c == 34u8 && i + 2 < n && src[i + 1] == 34u8 && src[i + 2] == 34u8 { in_tq = 1u8; i += 3; continue }
-            if lang == LANG_PY && c == 39u8 && i + 2 < n && src[i + 1] == 39u8 && src[i + 2] == 39u8 { in_tq = 2u8; i += 3; continue }
+            if (lang == LANG_PY || lang == LANG_BLOOD) && c == 34u8 && i + 2 < n && src[i + 1] == 34u8 && src[i + 2] == 34u8 { put_tok(mut out, i, i + 3, line, T_OPEN); in_tq = 1u8; i += 3; continue }
+            if lang == LANG_PY && c == 39u8 && i + 2 < n && src[i + 1] == 39u8 && src[i + 2] == 39u8 { put_tok(mut out, i, i + 3, line, T_OPEN); in_tq = 2u8; i += 3; continue }
             if c == 39u8 && (lang == LANG_RS || lang == LANG_BLOOD) {
                 // lifetime or label: 'ident not followed by a closing quote
                 if i + 1 < n && is_id_start(src[i + 1]) {
@@ -372,6 +535,7 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                     if !(i + 1 + w < n && src[i + 1 + w] == 39u8) { i += 1; continue }
                 }
             }
+            let q0: u64 = i
             i += 1
             let cont: bool = false
             while i < le && src[i] != c {
@@ -389,12 +553,15 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                 }
                 i += 1
             }
-            if i < le { i += 1 } else if lang == LANG_RS || lang == LANG_BLOOD || cont { in_str = c }
+            let shut: bool = i < le
+            if i < le { i += 1 } else if lang == LANG_RS || lang == LANG_BLOOD || cont { in_str = c } else { out.broken = true }
+            put_tok(mut out, q0, q0 + 1, line, if shut || in_str == 0u8 { T_LIT } else { T_OPEN })
             prev_sig = 34u8
             continue
         }
         if c == 96u8 && (lang == LANG_JS || lang == LANG_GO) {
             lead = false
+            put_tok(mut out, i, i + 1, line, T_OPEN)
             in_raw = true
             i += 1
             continue
@@ -403,9 +570,16 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
             let s: u64 = i
             while i < n && is_id(src[i]) { i += 1 }
             let e: u64 = i
+            put_tok(mut out, s, e, line, T_ID)
+            let member: bool = prev_sig == 46u8 || prev_sig == 35u8     // `x.name`, `#name`
             prev_sig = 97u8
             prev_arrow = false
             prev_word_regex = !(s > 0 && src[s - 1] == 46u8) && (word_is(src, s, e, "return") || word_is(src, s, e, "typeof") || word_is(src, s, e, "case") || word_is(src, s, e, "in") || word_is(src, s, e, "of") || word_is(src, s, e, "yield") || word_is(src, s, e, "await") || word_is(src, s, e, "default"))
+            if out.want && lang == LANG_JS {
+                maybe_word = !member && (word_is(src, s, e, "of") || word_is(src, s, e, "yield") || word_is(src, s, e, "await"))
+                head_word = !member && (word_is(src, s, e, "if") || word_is(src, s, e, "while") || word_is(src, s, e, "for") || word_is(src, s, e, "with") || (head_word && maybe_word))
+                prev_word_regex = !member && (prev_word_regex || word_is(src, s, e, "else") || word_is(src, s, e, "do") || word_is(src, s, e, "void") || word_is(src, s, e, "delete") || word_is(src, s, e, "instanceof") || word_is(src, s, e, "new") || word_is(src, s, e, "throw"))
+            }
             if e - s >= 2 { out.idents.push(Tok { s: s.to_u32(), e: e.to_u32(), line, kind: 0u8 }) }
             if lang == LANG_PY && first && indent == 0 && expect == 0u8 && def_kind(lang, src, s, e) == 0u8 { cand_ok = true; cand_s = s; cand_e = e } else { cand_ok = false }
             if lead {
@@ -429,6 +603,8 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                         ds = i
                         while i < n && is_id(src[i]) { i += 1 }
                         de = i
+                        put_tok(mut out, ds - 1, ds, line, 46u8)
+                        put_tok(mut out, ds, de, line, T_ID)
                         if de - ds >= 2 { out.idents.push(Tok { s: ds.to_u32(), e: de.to_u32(), line, kind: 0u8 }) }
                     }
                     let ok: bool = true
@@ -474,6 +650,16 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
             continue
         }
         // other punctuation
+        if c > 32u8 { put_tok(mut out, i, i + 1, line, c) }
+        if out.want && lang == LANG_JS {
+            if c == 40u8 { heads.push(head_word) }
+            if c == 41u8 {
+                after_head = heads.len() > 0 && heads[heads.len() - 1]
+                if heads.len() > 0 { heads.truncate(heads.len() - 1) }
+            }
+            head_word = false
+            maybe_word = false
+        }
         if lang == LANG_JS {
             if c == 123u8 { bd += 1u32 }
             if c == 125u8 {
@@ -483,11 +669,22 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                     i += 1
                     continue
                 }
+                if holes.len() > 0 && holes[holes.len() - 1].bd == bd {
+                    let h: JsxHole = holes[holes.len() - 1]
+                    holes.truncate(holes.len() - 1)
+                    bd -= 1u32
+                    jm = h.mode
+                    jdepth = h.depth
+                    jclosing = h.closing
+                    i += 1
+                    continue
+                }
                 if bd > 0u32 { bd -= 1u32 }
             }
         }
         prev_arrow = prev_sig == 61u8 && c == 62u8
         let postfix: bool = (c == 33u8 && !prev_word_regex && (prev_sig == 97u8 || prev_sig == 41u8 || prev_sig == 93u8) && !(i + 1 < le && src[i + 1] == 61u8)) || ((c == 43u8 || c == 45u8) && prev_sig == c)
+        if postfix && c == 33u8 { maybe_word = true }    // `x!` or, on a new line, `!x`
         prev_sig = if postfix { 93u8 } else { c }
         prev_word_regex = false
         if lang == LANG_PY && cand_ok {
@@ -514,6 +711,7 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
         if c == 35u8 && lead && lang == LANG_RS && i + 1 < le && (src[i + 1] == 91u8 || (src[i + 1] == 33u8 && i + 2 < le && src[i + 2] == 91u8)) {
             attr_depth = 1u32
             i += if src[i + 1] == 91u8 { 2 } else { 3 }
+            put_tok(mut out, i - 1, i, line, 91u8)
             lead = false
             continue
         }
@@ -534,7 +732,7 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
                 if src[i] == 40u8 { depth += 1u32 }
                 if src[i] == 41u8 {
                     depth -= 1u32
-                    if depth == 0u32 { i += 1; break }
+                    if depth == 0u32 { put_tok(mut out, i, i + 1, line, 41u8); i += 1; break }
                 }
                 i += 1
             }
@@ -543,4 +741,5 @@ pub fn scan_source(lang: u8, src: [u8], mut out: Scan) {
         if !(lead && lang == LANG_JS && c == 42u8) { lead = false }
         i += 1
     }
+    if in_block || in_rs || in_str != 0u8 || in_tq != 0u8 || in_raw || jm != 0u8 || jquote != 0u8 || holes.len() > 0 { out.broken = true }
 }

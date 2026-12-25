@@ -27,6 +27,84 @@ fast and needs no grammar tables, but it is heuristic. Accepted limits:
   invalid bytes; CR-only line endings are not supported.
 - Symlinked files and directories are not followed.
 
+## Enclosing names (`refs --context`)
+
+The enclosing name comes from a lexical extent scan of the file at query time (bracket matching on
+the scanner's tokens; indentation for Python), not from a parser, and is not stored in the index.
+It is the innermost *named* definition whose extent holds the hit. What the extent covers:
+
+- Python: the body only. Decorators, default values, annotations and base classes are evaluated in
+  the enclosing scope and get its name.
+- Other languages: the signature (parameter and return types, type parameters, base classes) and the
+  body. TS/JS decorators and default values of parameters are outside, as in Python; Rust
+  attributes are outside too.
+
+The answers:
+
+- `?` means unknown. It is printed when:
+  - the file's brackets do not balance, or a string, comment, template or JSX element never ends
+    (every hit in that file). Type arguments on a JSX tag (`<Foo<T> />`) also count as this;
+  - TS/JS: it is not certain whether a `/` starts a regex (every hit in that file). After `)` it is a
+    regex exactly when the parentheses are the head of an `if`, `while`, `for` or `with`. When
+    another `/` follows on the same line, a `/` is uncertain after `}`, after a `>` that is not part
+    of `=>`, after `of`, `yield` and `await`, and after `x!`. Thus `/x/` at the start of a line
+    after a block makes the file unknown, and so does the division in `x = {} / a / b`. A `</` that
+    is not part of a recognised JSX element has the same effect. This applies to enclosing names only; the index uses the simpler rule at the top of this page;
+  - a definition header or the end of an arrow function's expression body is not recognised (hits
+    from there to the end of the surrounding block);
+  - TS/JS arrow functions or types are nested more than 200 deep without brackets (`a => b => ...`);
+  - a function expression in an initializer is followed by something other than `.bind(...)`, a call
+    or a type assertion (`const f = function () {}.foo`; hits in that function);
+  - TS/JS: `name(...)` is followed by `{` on the next line, or `name` is `if`, `for`, `while`,
+    `switch`, `with` or `function`, inside braces that may be a block or an object literal (such as
+    `key: { ... }`; hits in that possible method);
+  - Flow: a `match (x) { ... }` expression at the start of braces, such as a JSX `{ ... }` (hits in it);
+  - Flow: a type `interface extends A { ... }` without a name (hits in it);
+  - TS: `return (a): T => class { ... }` at the start of a block, or a method named `return`, `throw`,
+    `yield`, `new`, `delete` and the like in braces that are not certainly an object literal (hits in it);
+  - TS/JS: a `<` after a name may be a comparison or start type arguments, and the end of the
+    expression depends on it (`(i) => i<n` with a matching `>` in a later statement);
+  - TS: an arrow function's return type ends in parentheses, as in `(x): (A | B) => ...` or
+    `(x): keyof (A | B) => ...`, which also reads as a function type (hits in that declaration or
+    field);
+  - TS/JS: `a ? (b) : c => d`, where `(b) : c =>` may be an arrow function with a return type;
+  - TS/JS: `name ? (x) : y` or `name?(x): y` at the start of a line in braces that are not certainly
+    an object type (that `name`);
+  - TS: a decorator is more than `@a.b<T>(...)` on one line, such as `@a().b(c)` or `@a` with its
+    arguments on the next line (hits in the rest of the parameter list or class);
+  - the hit is in the fields of a Rust tuple struct, or in a Go type definition other than a struct
+    or interface (`type F func(...)`, `type M map[string]struct{...}`);
+  - the hit is a method name of a Go interface without a name (`x.(interface{ Unwrap() T })`);
+  - a definition header runs into the next definition (malformed source);
+  - the hit is on the line of a definition without a body, outside any function: type aliases,
+    `const X = 1`, overloads, abstract, trait and interface methods, Rust tuple structs (Python
+    module variables are the exception: other names on their line are `(top level)`);
+  - the hit is in a Rust item whose name a macro makes up (`fn $name`, `fn [<get_ x>]`);
+  - occurrences of the name on one line have different enclosing definitions;
+  - the file can no longer be read.
+  A TS/JS declaration that is not understood is unknown up to the next `;`, the end of the brackets
+  around it, or a line that certainly starts something else.
+- `(definition)` means that the hit is itself the name being defined there. This includes function-local
+  Go `var` and `const`, which `bci find` does not list; for JS `const`/`let`/`var` it is the name of a
+  function or class, or of an unindented, exported or module-level variable.
+- Anonymous functions have no name of their own: a hit in a callback, a Rust closure, a Go func
+  literal, `x.y = function () {}`, `{ key: () => {} }` or `const f = wrap(() => {})` gets the
+  enclosing named function, or `(top level)` when there is none. The same holds for methods with
+  computed or quoted names, which get the class. `const f = function () {}.bind(this)` is `f`, but a
+  function called on the spot (`const total = function () {}()`) is anonymous.
+- Methods of a class without a name (`new (class { m() {} })`, `static User = class { m() {} }`) are
+  printed as `m`; other code in such a class gets the definition around it. A class assigned to a
+  variable has the variable's name, also in `const C = class {} as T`; in parentheses
+  (`const C = (class {})`) it gives `?`.
+- `declare global { ... }` is not a definition: code directly in it is `(top level)`.
+- Rust raw identifiers are printed without `r#`.
+- The source line is cut to 160 characters around the hit; `…` marks where text was left out.
+- Files are read after the index lock is released, as they are at that moment.
+- A Rust `impl` block is not a definition: its methods are printed without the type name, and code in
+  it outside a method is `(top level)`. Go methods are printed without the receiver type, and Blood
+  `Type.method` as `method`.
+- Blood `test` blocks have no name; hits in them are `(top level)`.
+
 ## Index file guarantees and limits
 
 - Damage detection uses 32-bit word-wise FNV checksums over the header, directory,

@@ -1,0 +1,1423 @@
+/// Definition extents: which named definition lexically encloses a position. Used at query time by
+/// `refs --context`; nothing here is stored in the index.
+///
+/// The scanner (scan.blood) produces structure tokens; this file pairs the brackets and recognises
+/// definition headers on them. Whenever a header or its end cannot be recognised with confidence the
+/// affected range is recorded as *unknown* rather than guessed: a wrong name is worse than none.
+namespace bci
+
+/// Kind of an unknown range: something is defined here that could not be delimited or named.
+pub const K_UNKNOWN: u8 = 255u8
+
+/// Kind of a hole in an extent: a parameter's default value or decorator, which is not inside the
+/// function. `ns` is the start of the extent it is cut out of.
+const K_HOLE: u8 = 254u8
+
+/// Kind of the body of a class without a name: transparent, but its methods do not belong to the class
+/// around it.
+const K_ANON: u8 = 253u8
+
+/// "No such token" / "could not be parsed".
+const NOPE: u64 = 4294967295
+
+/// A definition's byte range `[s, e)`, its name `[ns, ne)` and symbol kind (`K_METHOD` for members
+/// of a class-like definition).
+@derive(Copy)
+pub struct Ext { s: u32, e: u32, ns: u32, ne: u32, kind: u8 }
+
+/// Result of the extent scan. `ok` is false when the file as a whole cannot be trusted (unbalanced
+/// brackets, unterminated literals). `bodyless` holds names of definitions that have no body.
+///
+/// Lookup tables: the extents cut the file into pieces starting at `cuts` (sorted), each with its
+/// innermost extent in `owner`; `parent` is the extent around each extent (NONE32: none) and `real` the
+/// one that names the code in it (itself, except for holes and nameless classes). `names` are the
+/// start offsets of all defined names, `sig_lines` the lines of `bodyless`. `ids` are the identifiers
+/// this scan saw, which can be more than the index has: it lexes regexes and JSX more simply.
+pub struct Extents { ok: bool, ids: Vec<Tok>, exts: Vec<Ext>, bodyless: Vec<Tok>, cuts: Vec<u32>, owner: Vec<u32>, parent: Vec<u32>, real: Vec<u32>, names: Set<u32>, sig_lines: Set<u32> }
+
+/// Nesting allowed in chained arrow functions and types before the scan gives up.
+const MAX_NEST: u32 = 200u32
+
+/// Tokens with bracket structure: `mate[k]` is the partner of a bracket token, `par[k]` the
+/// innermost bracket opened before token `k` and not yet closed (NONE32 at top level). `ang[k]` is the
+/// `>` that balances a `<` within the same brackets and before any `;` (NONE32: none), should the two
+/// be angle brackets.
+priv struct Toks { t: Vec<Tok>, mate: Vec<u32>, par: Vec<u32>, ang: Vec<u32>, end: u32 }
+
+priv fn is_open(k: u8) -> bool { k == '(' || k == '[' || k == '{' || k == T_OPEN }
+priv fn is_close(k: u8) -> bool { k == ')' || k == ']' || k == '}' || k == T_CLOSE }
+
+/// Pairs all brackets; false when they do not nest.
+priv fn pair_up(mut p: Toks) -> bool {
+    let st: Vec<u32> = []
+    let lt: Vec<u32> = []        // open `<` of all brackets in `st`
+    let base: Vec<u64> = [0]     // length of `lt` when each of them was opened
+    for i in 0..p.t.len() {
+        let k: u8 = p.t[i].kind
+        p.mate.push(NONE32)
+        p.ang.push(NONE32)
+        if k == '<' { lt.push(i.to_u32()) }
+        else if k == ';' || is_close(k) { lt.truncate(base[base.len() - 1]) }
+        else if k == '>' && lt.len() > base[base.len() - 1] && !(i > 0 && (pair(p, i - 1, '=', '>') || pair(p, i - 1, '-', '>'))) {
+            p.ang[lt[lt.len() - 1].to_u64()] = i.to_u32()
+            lt.truncate(lt.len() - 1)
+        }
+        if is_open(k) { base.push(lt.len()) }
+        if is_close(k) && base.len() > 1 { base.truncate(base.len() - 1) }
+        if is_close(k) {
+            if st.len() == 0 { return false }
+            let o: u32 = st[st.len() - 1]
+            let ok: u8 = p.t[o.to_u64()].kind
+            let want: u8 = if ok == '(' { ')' } else if ok == '[' { ']' } else if ok == '{' { '}' } else { T_CLOSE }
+            if k != want { return false }
+            st.truncate(st.len() - 1)
+            p.mate[i] = o
+            p.mate[o.to_u64()] = i.to_u32()
+            p.par.push(p.par[o.to_u64()])
+        } else {
+            p.par.push(if st.len() == 0 { NONE32 } else { st[st.len() - 1] })
+            if is_open(k) { st.push(i.to_u32()) }
+        }
+    }
+    st.len() == 0
+}
+
+/// Kind of token `k`, 0 past the end.
+priv fn tk(p: Toks, k: u64) -> u8 { if k < p.t.len() { p.t[k].kind } else { 0u8 } }
+
+/// Token `k` is the identifier `w`.
+priv fn tw(p: Toks, src: [u8], k: u64, w: str) -> bool {
+    k < p.t.len() && p.t[k].kind == T_ID && word_is(src, p.t[k].s.to_u64(), p.t[k].e.to_u64(), w)
+}
+
+/// Index after the bracket opened at `k`.
+priv fn past(p: Toks, k: u64) -> u64 { p.mate[k].to_u64() + 1 }
+
+/// Token `k` is the first one on its line.
+priv fn fresh_line(p: Toks, k: u64) -> bool { k == 0 || (k < p.t.len() && p.t[k].line > p.t[k - 1].line) }
+
+/// Tokens `k` and `k + 1` are the two bytes `a` `b` with nothing between them.
+priv fn pair(p: Toks, k: u64, a: u8, b: u8) -> bool {
+    tk(p, k) == a && tk(p, k + 1) == b && p.t[k].e == p.t[k + 1].s
+}
+
+/// Byte just after token `k - 1`, i.e. the exclusive end of a range ending before token `k`.
+priv fn end_at(p: Toks, k: u64) -> u32 { if k == 0 { 0u32 } else if k > p.t.len() { p.end } else { p.t[k - 1].e } }
+
+priv fn is_digit(k: u8) -> bool { k >= '0' && k <= '9' }
+
+/// Index after the `<...>` at `k`; NOPE when it is not a balanced angle bracket list.
+priv fn past_angles(p: Toks, k: u64) -> u64 {
+    if k >= p.t.len() || p.ang[k] == NONE32 { NOPE } else { p.ang[k].to_u64() + 1 }
+}
+
+priv fn put_ext(p: Toks, mut x: Extents, from: u64, to: u64, name: u64, kind: u8) {
+    x.exts.push(Ext { s: p.t[from].s, e: end_at(p, to), ns: p.t[name].s, ne: p.t[name].e, kind })
+}
+
+/// Marks tokens `[from, to)` as unknown.
+priv fn put_unknown_range(p: Toks, mut x: Extents, from: u64, to: u64) {
+    if from < p.t.len() && to > from { x.exts.push(Ext { s: p.t[from].s, e: end_at(p, to), ns: 0u32, ne: 0u32, kind: K_UNKNOWN }) }
+}
+
+/// Marks everything from token `k` to the end of the bracket around it (or of the file) as unknown.
+priv fn put_unknown(p: Toks, mut x: Extents, k: u64) {
+    if k >= p.t.len() { x.ok = false; return }      // not a place in the file: trust nothing
+    let o: u32 = p.par[k]
+    let e: u32 = if o == NONE32 { p.end } else { p.t[p.mate[o.to_u64()].to_u64()].s }
+    x.exts.push(Ext { s: p.t[k].s, e, ns: 0u32, ne: 0u32, kind: K_UNKNOWN })
+}
+
+priv fn put_bodyless(p: Toks, mut x: Extents, name: u64) { x.bodyless.push(p.t[name]) }
+
+/// Extent scan of one file.
+pub fn scan_extents(lang: u8, src: [u8]) -> Extents {
+    let sc = Scan.new()
+    sc.want = true
+    scan_source(lang, src, mut sc)
+    let x = Extents { ok: false, ids: std.mem.take(mut sc.idents), exts: [], bodyless: [], cuts: [], owner: [], parent: [], real: [], names: Set.new(), sig_lines: Set.new() }
+    if sc.broken { return x }
+    let p = Toks { t: std.mem.take(mut sc.toks), mate: [], par: [], ang: [], end: src.len().to_u32() }
+    if lang == LANG_RS || lang == LANG_BLOOD { join_raw(mut p, src) }
+    if !pair_up(mut p) { return x }
+    x.ok = true
+    if lang == LANG_PY { py_extents(p, src, mut x) }
+    else if lang == LANG_JS { js_extents(p, src, mut x) }
+    else if lang == LANG_GO { go_extents(p, src, mut x) }
+    else { rs_extents(p, src, lang == LANG_BLOOD, mut x) }
+    index_extents(mut x)
+    x
+}
+
+/// Joins `r` `#` `name` into one T_RAW token spanning the name: a raw identifier is never a keyword.
+priv fn join_raw(mut p: Toks, src: [u8]) {
+    let t: Vec<Tok> = []
+    for i in 0..p.t.len() {
+        let k: Tok = p.t[i]
+        let m: u64 = t.len()
+        if k.kind == T_ID && m >= 2 && t[m - 1].kind == '#' && t[m - 1].e == k.s && t[m - 2].kind == T_ID && t[m - 2].e == t[m - 1].s && word_is(src, t[m - 2].s.to_u64(), t[m - 2].e.to_u64(), "r") {
+            t.truncate(m - 2)
+            t.push(Tok { s: k.s, e: k.e, line: k.line, kind: T_RAW })
+        } else { t.push(k) }
+    }
+    p.t = t
+}
+
+// ---- Python: blocks by indentation ----
+
+/// Column of byte `at` when only blanks precede it on its line (tabs advance to a multiple of 8).
+priv fn py_column(src: [u8], at: u64) -> u64 {
+    let b: u64 = at
+    while b > 0 && src[b - 1] != '\n' { b -= 1 }
+    let col: u64 = 0
+    while b < at {
+        if src[b] == '\t' { col = (col / 8 + 1) * 8 } else if src[b] == 12u8 { col = 0 } else if src[b] == ' ' { col += 1 }
+        b += 1
+    }
+    col
+}
+
+/// Token `k` is on the line after a `\` that continues it (a blank line ends the statement all the same).
+priv fn py_continued(p: Toks, k: u64) -> bool { k > 0 && tk(p, k - 1) == '\\' && p.t[k].line == p.t[k - 1].line + 1u32 }
+
+/// Index of the first token from `k` on that is not a `\`.
+priv fn py_next(p: Toks, k: u64) -> u64 {
+    let j: u64 = k
+    while tk(p, j) == '\\' { j += 1 }
+    j
+}
+
+@derive(Copy)
+priv struct PyOpen { col: u64, from: u32, name: u64, kind: u8 }
+
+priv fn py_extents(p: Toks, src: [u8], mut x: Extents) {
+    let st: Vec<PyOpen> = []
+    for k in 0..p.t.len() {
+        let c: u8 = p.t[k].kind
+        // logical line start: first token on a line, outside brackets and literals, not continued
+        if p.par[k] != NONE32 || is_close(c) || !fresh_line(p, k) || py_continued(p, k) { continue }
+        let col: u64 = py_column(src, p.t[k].s.to_u64())
+        while st.len() > 0 && col <= st[st.len() - 1].col {
+            let o: PyOpen = st[st.len() - 1]
+            st.truncate(st.len() - 1)
+            x.exts.push(Ext { s: o.from, e: p.t[k].s, ns: p.t[o.name].s, ne: p.t[o.name].e, kind: o.kind })
+        }
+        let d: u64 = if tw(p, src, k, "async") { py_next(p, k + 1) } else { k }
+        let nm: u64 = py_next(p, d + 1)
+        let kind: u8 = if tw(p, src, d, "def") { K_METHOD } else if tw(p, src, d, "class") { K_CLASS } else { 0u8 }
+        if kind != 0u8 && tk(p, nm) == T_ID {
+            // the extent is the body, after the header's `:`; decorators, defaults, annotations and
+            // base classes are evaluated in the enclosing scope
+            let j: u64 = nm + 1
+            // the header ends with its logical line
+            while j < p.t.len() && tk(p, j) != ':' && (!fresh_line(p, j) || py_continued(p, j)) { j = if is_open(tk(p, j)) { past(p, j) } else { j + 1 } }
+            let found: bool = tk(p, j) == ':'
+            st.push(PyOpen { col, from: if found { p.t[j].e } else { p.t[k].s }, name: nm, kind: if found { kind } else { K_UNKNOWN } })
+        } else if col == 0 && c == T_ID {
+            // module variable: `name = ...` or `name: type`
+            let colon: bool = tk(p, k + 1) == ':' && !tw(p, src, k, "else") && !tw(p, src, k, "try") && !tw(p, src, k, "finally")
+            if colon || (tk(p, k + 1) == '=' && !pair(p, k + 1, '=', '=')) { put_bodyless(p, mut x, k) }
+        }
+    }
+    while st.len() > 0 {
+        let o: PyOpen = st[st.len() - 1]
+        st.truncate(st.len() - 1)
+        x.exts.push(Ext { s: o.from, e: p.end, ns: p.t[o.name].s, ne: p.t[o.name].e, kind: o.kind })
+    }
+}
+
+// ---- Rust and Blood: keyword NAME ... { body } or ; ----
+
+/// Words that introduce a `{...}` clause between a Blood signature and its body.
+priv fn blood_clause(p: Toks, src: [u8], k: u64) -> bool {
+    tw(p, src, k, "needs") || tw(p, src, k, "fails") || tw(p, src, k, "from") || tw(p, src, k, "ensures") || tw(p, src, k, "requires") || tw(p, src, k, "where")
+}
+
+/// From token `j` inside a header, the index of the body's `{`; 0 when the item has no body; NOPE
+/// when undecidable.
+priv fn find_body(p: Toks, src: [u8], from: u64, blood: bool) -> u64 {
+    let j: u64 = from
+    while j < p.t.len() {
+        let c: u8 = p.t[j].kind
+        // Blood has no `;`: a new line that does not continue the header ends a body-less item
+        if blood && fresh_line(p, j) && !(c == '{' || c == '-' || c == '>' || c == ':' || blood_clause(p, src, j)) { return 0 }
+        if c == ';' || is_close(c) { return 0 }
+        if c == '{' {
+            if blood && blood_clause(p, src, j - 1) { j = past(p, j); continue }
+            return j
+        }
+        if c == '<' {
+            let a: u64 = past_angles(p, j)
+            if a == NOPE { return NOPE }
+            j = a
+            continue
+        }
+        if blood && c == T_ID && (tw(p, src, j, "fn") || tw(p, src, j, "pub") || tw(p, src, j, "priv")) { return 0 }
+        // the next item starts: malformed. Stopping here also keeps all header scans together linear.
+        if c == T_ID && is_name(p, j + 1) && (tw(p, src, j, "fn") || tw(p, src, j, "struct") || tw(p, src, j, "enum") || tw(p, src, j, "trait") || tw(p, src, j, "mod") || tw(p, src, j, "union") || (blood && (tw(p, src, j, "service") || tw(p, src, j, "layer")))) { return NOPE }
+        j = if is_open(c) { past(p, j) } else { j + 1 }
+    }
+    0
+}
+
+priv fn is_name(p: Toks, k: u64) -> bool { tk(p, k) == T_ID || tk(p, k) == T_RAW }
+
+priv fn rs_extents(p: Toks, src: [u8], blood: bool, mut x: Extents) {
+    let bodies: Set<u32> = Set.new()      // `{` of traits and the like: functions directly in them are methods
+    for k in 0..p.t.len() {
+        if p.t[k].kind != T_ID || (k > 0 && p.t[k - 1].kind == '.') { continue }
+        let at: u64 = p.t[k].s.to_u64()
+        if at > 0 && src[at - 1] == 39u8 { continue }      // lifetime, e.g. `'static`
+        if tw(p, src, k, "const") || tw(p, src, k, "type") || tw(p, src, k, if blood { "namespace" } else { "static" }) {
+            // not `*const T`, `&raw const x` or a const generic parameter
+            let q: u8 = if k > 0 { p.t[k - 1].kind } else { 0u8 }
+            if q == '*' || q == '<' || q == ',' || (k > 0 && tw(p, src, k - 1, "raw")) { continue }
+            let v: u64 = if tw(p, src, k + 1, "mut") { k + 2 } else { k + 1 }
+            if tw(p, src, v, "fn") || tw(p, src, v, "unsafe") || tw(p, src, v, "async") || tw(p, src, v, "extern") || tw(p, src, v, "move") || tw(p, src, v, "_") { continue }
+            if is_name(p, v) { put_bodyless(p, mut x, v) }
+            continue
+        }
+        let kind: u8 = 0u8
+        let name: u64 = k + 1
+        if tw(p, src, k, "fn") { kind = K_METHOD }
+        else if tw(p, src, k, "struct") || tw(p, src, k, "enum") || tw(p, src, k, "trait") { kind = K_TYPE }
+        else if blood && (tw(p, src, k, "service") || tw(p, src, k, "layer")) { kind = K_TYPE }
+        else if !blood && tw(p, src, k, "union") && tk(p, k + 1) == T_ID && (tk(p, k + 2) == '{' || tk(p, k + 2) == '<') { kind = K_TYPE }
+        else if !blood && tw(p, src, k, "mod") { kind = K_MOD }
+        else if !blood && tw(p, src, k, "macro_rules") && tk(p, k + 1) == '!' { kind = K_FUNC; name = k + 2 }
+        else if !blood && tw(p, src, k, "macro") && is_name(p, k + 1) && (tk(p, k + 2) == '(' || tk(p, k + 2) == '{') {
+            // `macro name(...) {...}` or `macro name {...}`
+            let b: u64 = if tk(p, k + 2) == '(' { past(p, k + 2) } else { k + 2 }
+            if tk(p, b) == '{' { put_ext(p, mut x, k, past(p, b), k + 1, K_FUNC) } else { put_unknown(p, mut x, k) }
+            continue
+        }
+        if kind == 0u8 { continue }
+        if !is_name(p, name) {
+            // the name is put together by a macro, as in `fn [<get_ $x>]() {...}`; `fn(` is a type
+            let c: u8 = tk(p, name)
+            if (kind == K_METHOD && c == '(') || kind == K_FUNC || tw(p, src, k, "service") || tw(p, src, k, "layer") { continue }
+            let b: u64 = find_body(p, src, name, blood)
+            if b == NOPE { put_unknown(p, mut x, k) } else if b != 0 { put_unknown_range(p, mut x, k, past(p, b)) }
+            continue
+        }
+        if kind == K_FUNC {
+            if is_open(tk(p, name + 1)) { put_ext(p, mut x, k, past(p, name + 1), name, K_FUNC) }
+            continue
+        }
+        let j: u64 = name + 1
+        while blood && tk(p, j) == '.' && is_name(p, j + 1) { name = j + 1; j += 2 }
+        if kind == K_METHOD {
+            if tk(p, j) == '<' { j = past_angles(p, j) }
+            if j == NOPE { put_unknown(p, mut x, k); continue }
+            if tk(p, j) != '(' { put_unknown(p, mut x, k); continue }
+            j = past(p, j)
+        }
+        let b: u64 = find_body(p, src, j, blood)
+        if b == NOPE { put_unknown(p, mut x, k) }
+        else if b == 0 {
+            put_bodyless(p, mut x, name)
+            // the fields of a tuple struct
+            let f: u64 = if tk(p, j) == '<' { past_angles(p, j) } else { j }
+            if kind == K_TYPE && tk(p, f) == '(' { put_unknown_range(p, mut x, k, past(p, f)) }
+        }
+        else if src[p.t[name].s.to_u64()] == '$' {
+            // a macro metavariable: the real name is not in the source
+            put_unknown_range(p, mut x, k, past(p, b))
+        } else {
+            if kind == K_TYPE { bodies.insert(b.to_u32()) }
+            put_ext(p, mut x, k, past(p, b), name, if kind == K_METHOD && !bodies.contains(p.par[k]) { K_FUNC } else { kind })
+        }
+    }
+}
+
+// ---- Go ----
+
+/// Index after the Go type at `k`, or NOPE.
+priv fn past_go_type(p: Toks, src: [u8], k: u64) -> u64 {
+    let j: u64 = k
+    while true {
+        let c: u8 = tk(p, j)
+        if c == '*' || c == '~' { j += 1; continue }
+        if c == '<' || c == '-' { j += 1; continue }                 // `<-chan`
+        if c == '[' { j = past(p, j); continue }                       // slice, array
+        if c == '(' { return past(p, j) }
+        if c != T_ID { return NOPE }
+        if tw(p, src, j, "chan") { j += 1; continue }
+        if tw(p, src, j, "map") && tk(p, j + 1) == '[' { j = past(p, j + 1); continue }
+        if (tw(p, src, j, "struct") || tw(p, src, j, "interface")) && tk(p, j + 1) == '{' { return past(p, j + 1) }
+        if tw(p, src, j, "func") {
+            if tk(p, j + 1) != '(' { return NOPE }
+            j = past(p, j + 1)
+            let r: u8 = tk(p, j)
+            if fresh_line(p, j) || !(r == T_ID || r == '(' || r == '*' || r == '[' || r == '<') { return j }
+            continue
+        }
+        j += 1
+        while tk(p, j) == '.' && tk(p, j + 1) == T_ID { j += 2 }
+        if tk(p, j) == '[' && !fresh_line(p, j) { j = past(p, j) }
+        return j
+    }
+    NOPE
+}
+
+/// Whether a specification starts at `m` inside the `(...)` group or interface body opened at `open`:
+/// first token, after a `;`, or on a new line where Go inserts one (not a continuation line).
+priv fn go_spec_start(p: Toks, open: u64, m: u64) -> bool {
+    if tk(p, m) != T_ID { return false }
+    let q: u8 = tk(p, m - 1)
+    if m == open + 1 || q == ';' { return true }
+    fresh_line(p, m) && (q == T_ID || q == T_LIT || is_close(q) || is_digit(q) || (m >= 2 && (pair(p, m - 2, '+', '+') || pair(p, m - 2, '-', '-'))))
+}
+
+/// Records the names of a `a, b T = ...` specification at `k`.
+priv fn go_names(p: Toks, src: [u8], k: u64, mut x: Extents) {
+    let j: u64 = k
+    if !tw(p, src, j, "_") { put_bodyless(p, mut x, j) }
+    while tk(p, j + 1) == ',' && tk(p, j + 2) == T_ID {
+        j += 2
+        if !tw(p, src, j, "_") { put_bodyless(p, mut x, j) }
+    }
+}
+
+/// One `NAME [params] [=] type` specification at `k`; `from` is where its extent starts.
+priv fn go_type_spec(p: Toks, src: [u8], k: u64, from: u64, mut x: Extents) {
+    let j: u64 = k + 1
+    if tk(p, j) == '[' { j = past(p, j) }
+    if tk(p, j) == '=' { j += 1 }
+    let iface: bool = tw(p, src, j, "interface")
+    if !(iface || tw(p, src, j, "struct")) || tk(p, j + 1) != '{' {
+        put_bodyless(p, mut x, k)
+        let e: u64 = past_go_type(p, src, j)
+        if e == NOPE { put_unknown(p, mut x, from) } else { put_unknown_range(p, mut x, from, e) }
+        return
+    }
+    let close: u64 = past(p, j + 1) - 1
+    put_ext(p, mut x, from, close + 1, k, K_TYPE)
+    if !iface { return }
+    let m: u64 = j + 2
+    while m < close {
+        let c: u8 = p.t[m].kind
+        if tk(p, m + 1) == '(' && go_spec_start(p, j + 1, m) { put_bodyless(p, mut x, m) }
+        m = if is_open(c) { past(p, m) } else { m + 1 }
+    }
+}
+
+priv fn go_extents(p: Toks, src: [u8], mut x: Extents) {
+    for k in 0..p.t.len() {
+        if p.t[k].kind != T_ID { continue }
+        if tw(p, src, k, "func") && p.par[k] == NONE32 && (k == 0 || fresh_line(p, k) || p.t[k - 1].kind == ';') {
+            let j: u64 = k + 1
+            if tk(p, j) == '(' { j = past(p, j) }
+            if tk(p, j) != T_ID { continue }
+            let name: u64 = j
+            j += 1
+            if tk(p, j) == '[' { j = past(p, j) }
+            if tk(p, j) != '(' { put_unknown(p, mut x, k); continue }
+            j = past(p, j)
+            if tk(p, j) != '{' && j < p.t.len() && !fresh_line(p, j) { j = past_go_type(p, src, j) }
+            if j == NOPE { put_unknown(p, mut x, k) }
+            else if tk(p, j) == '{' && !fresh_line(p, j) { put_ext(p, mut x, k, past(p, j), name, K_FUNC) }
+            else { put_bodyless(p, mut x, name) }
+        } else if tw(p, src, k, "type") && (k == 0 || p.t[k - 1].kind != '.') {
+            if tk(p, k + 1) == T_ID && !fresh_line(p, k + 1) { go_type_spec(p, src, k + 1, k, mut x) }
+            else if tk(p, k + 1) == '(' && (k == 0 || fresh_line(p, k)) {
+                let close: u64 = past(p, k + 1) - 1
+                let m: u64 = k + 2
+                while m < close {
+                    if go_spec_start(p, k + 1, m) { go_type_spec(p, src, m, m, mut x) }
+                    m = if is_open(p.t[m].kind) { past(p, m) } else { m + 1 }
+                }
+            }
+        } else if tw(p, src, k, "interface") && tk(p, k + 1) == '{' {
+            // method names of an interface without a name (`go_type_spec` defines those of others)
+            let close: u64 = past(p, k + 1) - 1
+            let m: u64 = k + 2
+            while m < close {
+                if tk(p, m + 1) == '(' && go_spec_start(p, k + 1, m) { put_unknown_range(p, mut x, m, m + 1) }
+                m = if is_open(p.t[m].kind) { past(p, m) } else { m + 1 }
+            }
+        } else if tw(p, src, k, "var") || tw(p, src, k, "const") {
+            if tk(p, k + 1) == '(' {
+                let close: u64 = past(p, k + 1) - 1
+                let m: u64 = k + 2
+                while m < close {
+                    if go_spec_start(p, k + 1, m) { go_names(p, src, m, mut x) }
+                    m = if is_open(p.t[m].kind) { past(p, m) } else { m + 1 }
+                }
+            } else if tk(p, k + 1) == T_ID { go_names(p, src, k + 1, mut x) }
+        }
+    }
+}
+
+// ---- TypeScript / JavaScript (with JSX and common Flow syntax) ----
+
+/// Index after the type at `k`, or NOPE.
+priv fn past_type(p: Toks, src: [u8], k: u64) -> u64 { past_type_with(p, src, k, true, 0u32) }
+
+/// `past_type`; `arrows` says whether Flow's parenless `A => B` is a function type here (it is not in
+/// the return type of an arrow function, where `=>` starts the body).
+priv fn past_type_with(p: Toks, src: [u8], k: u64, arrows: bool, nest: u32) -> u64 {
+    if nest > MAX_NEST { return NOPE }
+    let j: u64 = k
+    if tk(p, j) == '|' || tk(p, j) == '&' { j += 1 }
+    while true {
+        // prefix operators
+        while true {
+            let nx: u8 = tk(p, j + 1)
+            let operand: bool = nx == T_ID || nx == '[' || nx == '{' || nx == '(' || nx == T_LIT || nx == T_OPEN || nx == '<' || is_digit(nx)
+            if operand && !fresh_line(p, j + 1) && (tw(p, src, j, "keyof") || tw(p, src, j, "typeof") || tw(p, src, j, "readonly") || tw(p, src, j, "unique") || tw(p, src, j, "infer") || tw(p, src, j, "abstract") || tw(p, src, j, "new") || tw(p, src, j, "asserts")) { j += 1; continue }
+            if tk(p, j) == '?' || tk(p, j) == '-' || tk(p, j) == '%' { j += 1; continue }
+            break
+        }
+        if tk(p, j) == '<' {
+            j = past_angles(p, j)
+            if j == NOPE || tk(p, j) != '(' { return NOPE }
+        }
+        let c: u8 = tk(p, j)
+        if c == '(' {
+            j = past(p, j)
+            if pair(p, j, '=', '>') { return past_type_with(p, src, j + 2, arrows, nest + 1u32) }
+        } else if c == '{' || c == '[' || c == T_OPEN {
+            j = past(p, j)
+        } else if c == T_LIT || c == '*' {
+            j += 1
+        } else if is_digit(c) {
+            // digits, and the letters of `0x80a9` or `10n`
+            j += 1
+            while is_digit(tk(p, j)) || tk(p, j) == '.' || (tk(p, j) == T_ID && p.t[j].s == p.t[j - 1].e) { j += 1 }
+        } else if c == T_ID {
+            let import_type: bool = tw(p, src, j, "import")
+            j += 1
+            // `import('x')`, Flow `component(...)` and `hook (...) => T`
+            if import_type && tk(p, j) == '(' { j = past(p, j) }
+            else if tk(p, j) == '(' && (tw(p, src, j - 1, "component") || tw(p, src, j - 1, "hook")) {
+                j = past(p, j)
+                if tw(p, src, j, "renders") { return past_type_with(p, src, j + 1, arrows, nest + 1u32) }
+                if pair(p, j, '=', '>') { return past_type_with(p, src, j + 2, arrows, nest + 1u32) }
+            }
+            while tk(p, j) == '.' && tk(p, j + 1) == T_ID { j += 2 }
+            if tk(p, j) == '<' && !fresh_line(p, j) {
+                j = past_angles(p, j)
+                if j == NOPE { return NOPE }
+            }
+            if tw(p, src, j, "is") && !fresh_line(p, j) { return past_type_with(p, src, j + 1, arrows, nest + 1u32) }
+        } else { return NOPE }
+        while tk(p, j) == '[' && !fresh_line(p, j) { j = past(p, j) }
+        if tw(p, src, j, "extends") {
+            // conditional type
+            j = past_type_with(p, src, j + 1, true, nest + 1u32)
+            if j == NOPE || tk(p, j) != '?' { return NOPE }
+            j = past_type_with(p, src, j + 1, true, nest + 1u32)
+            if j == NOPE || tk(p, j) != ':' { return NOPE }
+            return past_type_with(p, src, j + 1, arrows, nest + 1u32)
+        }
+        if arrows && pair(p, j, '=', '>') { return past_type_with(p, src, j + 2, true, nest + 1u32) }
+        let c2: u8 = tk(p, j)
+        if (c2 == '|' || c2 == '&') && tk(p, j + 1) != c2 { j += 1; continue }
+        return j
+    }
+    NOPE
+}
+
+/// Token `k` is a property name after `.` or `?.` (not after the spread `...`): it may be spelled like
+/// a keyword without being one.
+priv fn is_property(p: Toks, k: u64) -> bool {
+    if k == 0 || tk(p, k - 1) != '.' || (k >= 3 && pair(p, k - 3, '.', '.')) { return false }
+    if k == 1 || !is_digit(tk(p, k - 2)) || p.t[k - 2].e != p.t[k - 1].s { return true }
+    // the end of a number, `1.`, unless that has another point: `1.5.x`
+    let i: u64 = k - 2
+    while i > 0 && is_digit(tk(p, i)) && p.t[i - 1].e == p.t[i].s { i -= 1 }
+    tk(p, i) == '.'
+}
+
+/// Token `k` is a `const` that declares something: not `x as const`, `<const>x` or `<A, const T>`.
+priv fn declares_const(p: Toks, src: [u8], k: u64) -> bool {
+    if !tw(p, src, k, "const") || is_property(p, k) { return false }
+    k == 0 || !(tk(p, k - 1) == '<' || tk(p, k - 1) == ',' || (tw(p, src, k - 1, "as") && !is_property(p, k - 1)))
+}
+
+/// Token `k` is a keyword operator after which an expression must continue.
+priv fn wants_operand(p: Toks, src: [u8], k: u64) -> bool {
+    !is_property(p, k) && (tw(p, src, k, "typeof") || tw(p, src, k, "new") || tw(p, src, k, "await") || tw(p, src, k, "void") || tw(p, src, k, "delete") || tw(p, src, k, "in") || tw(p, src, k, "instanceof"))
+}
+
+/// Words that can only start a statement.
+priv fn starts_statement(p: Toks, src: [u8], k: u64) -> bool {
+    tk(p, k) == '@' || tw(p, src, k, "const") || tw(p, src, k, "let") || tw(p, src, k, "var") || tw(p, src, k, "function") || tw(p, src, k, "class") || tw(p, src, k, "export") || tw(p, src, k, "import") || tw(p, src, k, "return") || tw(p, src, k, "if") || tw(p, src, k, "for") || tw(p, src, k, "while") || tw(p, src, k, "switch") || tw(p, src, k, "try") || tw(p, src, k, "throw") || tw(p, src, k, "declare") || tw(p, src, k, "type") || tw(p, src, k, "interface") || tw(p, src, k, "enum") || tw(p, src, k, "async")
+}
+
+/// Where code that could not be understood from token `k` on has certainly ended: at a `;`, the end of
+/// the brackets around it, a line that starts with a word after a closing bracket, or a declaration.
+priv fn resume(p: Toks, src: [u8], k: u64) -> u64 {
+    let j: u64 = k
+    while j < p.t.len() {
+        let c: u8 = p.t[j].kind
+        if c == ';' || is_close(c) { return j }
+        if j > k && c == T_ID && !is_property(p, j) {
+            if declares_const(p, src, j) || tw(p, src, j, "var") || (tw(p, src, j, "let") && tk(p, j + 1) == T_ID) { return j }
+            let goes_on: bool = tw(p, src, j, "in") || tw(p, src, j, "instanceof") || tw(p, src, j, "is") || tw(p, src, j, "as") || tw(p, src, j, "satisfies") || tw(p, src, j, "extends") || tw(p, src, j, "implements")
+            if fresh_line(p, j) && is_close(tk(p, j - 1)) && !goes_on { return j }
+        }
+        j = if is_open(c) { past(p, j) } else { j + 1 }
+    }
+    j
+}
+
+/// Whether a line break before token `k` ends the expression (automatic semicolon insertion).
+/// `ended`: what precedes is known to be a complete operand, whatever its last token looks like;
+/// `closed`: one that cannot be called or indexed either (`x++`, `x as T`).
+priv fn breaks_expr(p: Toks, src: [u8], k: u64, ended: bool, closed: bool) -> bool {
+    let c: u8 = tk(p, k)
+    let q: u8 = tk(p, k - 1)
+    // can the next token continue an expression? (`++x` and `--x` cannot)
+    let step: bool = pair(p, k, '+', '+') || pair(p, k, '-', '-')
+    if closed && (c == '(' || c == '[' || c == T_OPEN) { return true }
+    if !step && (c == '.' || c == '?' || c == ':' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '&' || c == '|' || c == '^' || c == '=' || c == '<' || c == '>' || c == '(' || c == '[') { return false }
+    if c == T_OPEN && src[p.t[k].s.to_u64()] == 96u8 { return false }      // tagged template
+    if pair(p, k, '!', '=') || tw(p, src, k, "in") || tw(p, src, k, "instanceof") { return false }
+    if ended { return true }
+    // can the previous token end one?
+    if q == T_ID { return !wants_operand(p, src, k - 1) }
+    if q == T_LIT || q == T_CLOSE || is_close(q) || is_digit(q) { return true }
+    if q == '!' { return k >= 2 && (tk(p, k - 2) == T_ID || is_close(tk(p, k - 2))) }
+    if (q == '+' || q == '-') && k >= 2 && pair(p, k - 2, q, q) { return true }
+    if q == '>' && !pair(p, k - 2, '=', '>') { return starts_statement(p, src, k) }
+    false
+}
+
+/// Index after the type argument list `<A, B>` at `k`, or NOPE when it does not read as one.
+priv fn past_type_list(p: Toks, src: [u8], k: u64) -> u64 {
+    let j: u64 = k
+    while true {
+        j = past_type(p, src, j + 1)
+        if j == NOPE || (tk(p, j) != ',' && tk(p, j) != '>') { return NOPE }
+        if tk(p, j) == '>' { return j + 1 }
+    }
+    NOPE
+}
+
+/// Reads the `<` at `k` after a name in an expression: the index after a type argument list, 0 for a
+/// comparison (or when it makes no difference), NOPE when undecidable.
+priv fn past_type_args(p: Toks, src: [u8], k: u64) -> u64 {
+    let a: u64 = past_angles(p, k)
+    if a == NOPE { return 0 }
+    let nx: u8 = tk(p, a)
+    let close_by: bool = p.t[k - 1].e == p.t[k].s
+    let types: bool = past_type_list(p, src, k) == a
+    if close_by && types && (nx != T_ID && nx != T_LIT && !is_digit(nx) || fresh_line(p, a)) { return a }
+    let split: bool = false        // could the expression end inside?
+    let j: u64 = k + 1
+    while j < a - 1 {
+        if j - k > 512 { return NOPE }
+        let c: u8 = p.t[j].kind
+        if c == ',' || fresh_line(p, j) { split = true }
+        // none of these occur between types
+        if c == '+' || c == '*' || c == '/' || c == '%' || (c == '=' && !pair(p, j, '=', '>')) || pair(p, j, '&', '&') || pair(p, j, '|', '|') { return 0 }
+        if fresh_line(p, j) && starts_statement(p, src, j) { return 0 }
+        j = if is_open(c) { past(p, j) } else { j + 1 }
+    }
+    if split && (close_by || (types && nx == '(')) { NOPE } else { 0 }
+}
+
+/// Index after the expression that starts at `from`: at the `,` `;` `)` `]` `}` `:` or new
+/// statement that ends it.
+priv fn past_expr(p: Toks, src: [u8], from: u64, nest: u32) -> u64 { past_expr_with(p, src, from, true, nest) }
+
+/// `past_expr`; with `start` false, `from` comes after a complete operand of the expression.
+priv fn past_expr_with(p: Toks, src: [u8], from: u64, start: bool, nest: u32) -> u64 {
+    let j: u64 = from
+    let n: u64 = p.t.len()
+    let tern: u32 = 0u32
+    let operand: bool = start       // an operand may start here
+    let ended: u64 = if start { NOPE } else { from }      // a function, type or type argument list ends before this token
+    let closed: u64 = NOPE         // `x++` or `x as T` ends before this token
+    while j < n {
+        let c: u8 = p.t[j].kind
+        if is_close(c) || c == ',' || c == ';' { return j }
+        // a line break never ends an expression that still lacks an operand, as in `++` `x`
+        if (j > from || !start) && !operand && fresh_line(p, j) && breaks_expr(p, src, j, j == ended, j == closed) { return j }
+        // reserved words that cannot be in an expression (also keeps repeated scans linear)
+        if c == T_ID && !is_property(p, j) && (tw(p, src, j, "const") || tw(p, src, j, "var") || (tw(p, src, j, "let") && tk(p, j + 1) == T_ID)) { return NOPE }
+        if operand {
+            let f: u64 = past_function(p, src, j, nest, tern > 0u32)
+            if f == NOPE { return NOPE }
+            if f != 0 {
+                // nothing can follow an arrow function but the end of the expression or a ternary's `:`
+                if tern == 0u32 && is_arrow(p, src, j) { return f }
+                j = f
+                ended = f
+                operand = false
+                continue
+            }
+            if tw(p, src, j, "class") {
+                let b: u64 = class_body(p, src, j + 1, 0u32)
+                if b == NOPE { return NOPE }
+                j = past(p, b)
+                ended = j
+                operand = false
+                continue
+            }
+        } else if (tw(p, src, j, "as") || tw(p, src, j, "satisfies")) && !is_property(p, j) {
+            j = past_type(p, src, j + 1)
+            if j == NOPE { return NOPE }
+            ended = j
+            closed = j
+            continue
+        }
+        if c == ':' {
+            if tern == 0u32 { return j }
+            tern -= 1u32
+        }
+        if c == '?' {
+            if pair(p, j, '?', '?') { j += 2; operand = true; continue }
+            if !(pair(p, j, '?', '.') && !is_digit(tk(p, j + 2))) { tern += 1u32 }
+        }
+        if c == '<' && operand {
+            // type assertion `<T>x`
+            j = past_angles(p, j)
+            if j == NOPE { return NOPE }
+            continue
+        }
+        if pair(p, j, '<', '<') { j += 2; operand = true; continue }
+        if c == '<' && j > 0 {
+            // call or instantiation with type arguments, or a comparison
+            let a: u64 = past_type_args(p, src, j)
+            if a == NOPE || (a == 0 && tk(p, j - 1) == '.') { return NOPE }
+            if a != 0 { j = a; ended = a; operand = false; continue }
+        }
+        if is_digit(c) {
+            // a whole number: `10`, `1.`, `.5`, `0x1f`, `1e5`
+            let dot: bool = tk(p, j - 1) == '.'
+            j += 1
+            while j < n && p.t[j].s == p.t[j - 1].e && (is_digit(tk(p, j)) || tk(p, j) == T_ID || (tk(p, j) == '.' && !dot)) {
+                if tk(p, j) == '.' { dot = true }
+                j += 1
+            }
+            ended = j
+            operand = false
+            continue
+        }
+        if is_open(c) { j = past(p, j); operand = false; continue }
+        // `x++` and `x!` are complete operands
+        if !operand && (pair(p, j, '+', '+') || pair(p, j, '-', '-')) { j += 2; ended = j; closed = j; continue }
+        if !operand && c == '!' && !pair(p, j, '!', '=') { j += 1; ended = j; continue }
+        operand = c != '.' && (!(c == T_ID || c == T_LIT || is_digit(c)) || wants_operand(p, src, j))
+        j += 1
+    }
+    n
+}
+
+/// Index after the decorator at `k`: `@name`, `@a.b<T>(...)` or `@(...)`; NOPE for anything else.
+priv fn past_decorator(p: Toks, k: u64) -> u64 {
+    let j: u64 = k + 1
+    if tk(p, j) == '(' { return past(p, j) }
+    if tk(p, j) != T_ID { return NOPE }
+    j += 1
+    while tk(p, j) == '.' && tk(p, j + 1) == T_ID { j += 2 }
+    if tk(p, j) == '<' && !fresh_line(p, j) {
+        j = past_angles(p, j)
+        if j == NOPE { return NOPE }
+    }
+    if tk(p, j) == '(' && !fresh_line(p, j) { j = past(p, j) }
+    // a longer expression, such as `@a().b(c)` or `@a` with its arguments on the next line
+    let c: u8 = tk(p, j)
+    if c == '(' || c == '<' || c == '!' || c == '?' || c == T_OPEN || (c == '.' && tk(p, j + 1) != '.') { return NOPE }
+    j
+}
+
+/// Cuts default values and parameter decorators out of the extent that starts at token `from`. `sig`
+/// is where the function starts, or the token after a method's name.
+priv fn put_holes(p: Toks, src: [u8], mut x: Extents, from: u64, sig: u64) {
+    let j: u64 = sig
+    if tw(p, src, j, "async") { j += 1 }
+    if tw(p, src, j, "function") { j += 1 }
+    if tk(p, j) == '*' { j += 1 }
+    if tk(p, j) == T_ID && (tk(p, j + 1) == '(' || tk(p, j + 1) == '<') { j += 1 }
+    if tk(p, j) == '<' { j = past_angles(p, j) }
+    if j == NOPE || tk(p, j) != '(' { return }
+    let close: u64 = past(p, j) - 1
+    j += 1
+    while j < close {
+        let a: u64 = j
+        if pair(p, j, '=', '>') { j += 2; continue }
+        if tk(p, j) == '=' {
+            j += 1
+            a = j
+            while !(is_close(tk(p, j)) || tk(p, j) == ',') {
+                if tk(p, j) == '<' && !pair(p, j, '<', '<') && past_angles(p, j) != NOPE {
+                    // a comma between angle brackets belongs to a type list, unless another default
+                    // follows it: `a = x < b, c = y > z`
+                    let g: u64 = past_angles(p, j)
+                    let comma: bool = false
+                    let m: u64 = j + 1
+                    while m < g {
+                        if tk(p, m) == ',' { comma = true }
+                        if (comma && tk(p, m) == '=' && !pair(p, m, '=', '>')) || m - j > 512 { put_unknown_range(p, mut x, a, close); return }
+                        m = if is_open(tk(p, m)) { past(p, m) } else { m + 1 }
+                    }
+                    j = g
+                    continue
+                }
+                if pair(p, j, '<', '<') { j += 2; continue }
+                j = if is_open(tk(p, j)) { past(p, j) } else { j + 1 }
+            }
+        } else if tk(p, j) == '@' {
+            j = past_decorator(p, j)
+            if j == NOPE || j > close { put_unknown_range(p, mut x, a, close); return }
+        } else { j += 1; continue }
+        if j > a { x.exts.push(Ext { s: p.t[a].s, e: end_at(p, j), ns: p.t[from].s, ne: 0u32, kind: K_HOLE }) }
+    }
+}
+
+/// How a function that starts an initializer relates to the variable or field it initialises.
+const FN_NONE: u8 = 0u8         // the initializer does not start with a function
+const FN_NAMED: u8 = 1u8        // the variable is that function
+const FN_CALLED: u8 = 2u8       // called on the spot: the variable is its result
+const FN_UNSURE: u8 = 3u8
+
+/// An initializer: its function's start and end (when `rel` is not FN_NONE; the end includes
+/// parentheses around the function) and its own end (NOPE: unclear).
+@derive(Copy)
+priv struct Init { rel: u8, at: u64, body_end: u64, end: u64 }
+
+/// Whether the function that starts at `k` is an arrow function.
+priv fn is_arrow(p: Toks, src: [u8], k: u64) -> bool {
+    !(tw(p, src, k, "function") || (tw(p, src, k, "async") && tw(p, src, k + 1, "function")))
+}
+
+/// Index after any `!`, `as T` and `satisfies T` at `k`; NOPE when a type is unclear.
+priv fn past_casts(p: Toks, src: [u8], k: u64) -> u64 {
+    let j: u64 = k
+    if tk(p, j) == '!' && !pair(p, j, '!', '=') { j += 1 }
+    while j != NOPE && (tw(p, src, j, "as") || tw(p, src, j, "satisfies")) && !fresh_line(p, j) { j = past_type(p, src, j + 1) }
+    j
+}
+
+/// Whether a class in parentheses or behind `<T>` starts at `k`.
+priv fn wrapped_class(p: Toks, src: [u8], k: u64) -> bool {
+    let j: u64 = k
+    for step in 0..8 {
+        if tk(p, j) == '(' { j += 1 } else if tk(p, j) == '<' { j = past_angles(p, j) } else { break }
+        if j == NOPE { return false }
+    }
+    j > k && tw(p, src, j, "class")
+}
+
+priv fn read_init(p: Toks, src: [u8], k: u64) -> Init {
+    let f: u64 = past_function(p, src, k, 0u32, false)
+    // the function may be in parentheses or behind `<T>`
+    let at: u64 = k
+    let parens: u64 = 0
+    for step in 0..8 {
+        if f != 0 || (tk(p, at) != '(' && tk(p, at) != '<') { break }
+        if tk(p, at) == '(' { parens += 1; at += 1 } else { at = past_angles(p, at) }
+        if at == NOPE { break }
+        f = past_function(p, src, at, 0u32, false)
+    }
+    if f == NOPE { return Init { rel: FN_UNSURE, at, body_end: NOPE, end: NOPE } }
+    if f == 0 { return Init { rel: FN_NONE, at: k, body_end: 0, end: past_expr(p, src, k, 0u32) } }
+    // an arrow function takes no postfix; a `function` expression does, even on the next line
+    if parens == 0 && is_arrow(p, src, at) { return Init { rel: FN_NAMED, at, body_end: f, end: f } }
+    let called: bool = parens > 0 && tk(p, f) == '(' && !is_arrow(p, src, at)      // `(function () {}())`
+    if called { f = past(p, f) }
+    for step in 0..parens {
+        if tk(p, f) != ')' {
+            // something else in the parentheses
+            let e: u64 = past_expr(p, src, k, 0u32)
+            return Init { rel: FN_UNSURE, at, body_end: e, end: e }
+        }
+        f += 1
+    }
+    let c: u8 = tk(p, f)
+    let end: u64 = past_expr_with(p, src, f, false, 0u32)
+    let rel: u8 = FN_UNSURE
+    if called { rel = FN_CALLED }
+    else if end != NOPE && past_casts(p, src, f) == end { rel = FN_NAMED }
+    else if c == '(' { rel = FN_CALLED }
+    else if c == '.' && tk(p, f + 2) == '(' {
+        if tw(p, src, f + 1, "call") || tw(p, src, f + 1, "apply") { rel = FN_CALLED }
+        else if tw(p, src, f + 1, "bind") && past(p, f + 2) == end { rel = FN_NAMED }
+    }
+    Init { rel, at, body_end: f, end }
+}
+
+/// Records the extent of the function in initializer `v` of `name` (NOPE: no name), from `from`.
+priv fn put_init(p: Toks, src: [u8], mut x: Extents, v: Init, from: u64, name: u64, kind: u8) {
+    if name == NOPE || v.body_end == NOPE { return }
+    if v.rel == FN_NAMED { put_ext(p, mut x, from, v.body_end, name, kind); put_holes(p, src, mut x, from, v.at) }
+    if v.rel == FN_UNSURE { put_unknown_range(p, mut x, from, v.body_end) }
+}
+
+/// When a function expression or arrow function starts at `k`, the index after it; 0 when none
+/// does; NOPE when one does but its end is unclear, or when it is unclear whether one does. `tern`: `k`
+/// is between the `?` and the `:` of a conditional expression, where `(a) : b` need not be a function.
+priv fn past_function(p: Toks, src: [u8], k: u64, nest: u32, tern: bool) -> u64 {
+    let j: u64 = k
+    if tw(p, src, j, "async") && !fresh_line(p, j + 1) && (tk(p, j + 1) == T_ID || tk(p, j + 1) == '(' || tk(p, j + 1) == '<') { j += 1 }
+    if tw(p, src, j, "function") {
+        let b: u64 = function_body(p, src, j + 1)
+        if b == NOPE || b == 0 { return NOPE }
+        return past(p, b)
+    }
+    if tk(p, j) == T_ID && pair(p, j + 1, '=', '>') { return past_arrow_body(p, src, j + 3, nest) }
+    if tk(p, j) == '<' {
+        j = past_angles(p, j)
+        if j == NOPE || tk(p, j) != '(' { return 0 }
+    }
+    if tk(p, j) != '(' { return 0 }
+    j = past(p, j)
+    if pair(p, j, '=', '>') { return past_arrow_body(p, src, j + 2, nest) }
+    if tk(p, j) == ':' {
+        // an arrow body may itself be in a conditional expression: `a ? b => (c) : d`
+        if (tern || nest > 0u32) && !arrow_ahead(p, src, j) { return 0 }
+        if tern { return NOPE }
+        // `(x): (A | B) => ...` also reads as a function type; then no `=>` is left for the body
+        let t: u64 = past_type_with(p, src, j + 1, false, 0u32)
+        if t != NOPE && pair(p, t, '=', '>') { return past_arrow_body(p, src, t + 2, nest) }
+        return NOPE
+    }
+    0
+}
+
+/// Whether a `=>` may follow `k` within the same expression and brackets.
+priv fn arrow_ahead(p: Toks, src: [u8], k: u64) -> bool {
+    let j: u64 = k
+    for step in 0..256 {
+        let c: u8 = tk(p, j)
+        if pair(p, j, '=', '>') { return true }
+        if c == 0u8 || c == ',' || c == ';' || is_close(c) || (fresh_line(p, j) && starts_statement(p, src, j)) { return false }
+        j = if is_open(c) { past(p, j) } else if c == '<' && past_angles(p, j) != NOPE { past_angles(p, j) } else { j + 1 }
+    }
+    true
+}
+
+priv fn past_arrow_body(p: Toks, src: [u8], b: u64, nest: u32) -> u64 {
+    if tk(p, b) == '{' { return past(p, b) }
+    if nest > MAX_NEST { return NOPE }
+    past_expr(p, src, b, nest + 1u32)
+}
+
+/// From the token after `function` (or after a method's name), the body's `{`; 0 when there is only a
+/// signature; NOPE when unclear.
+priv fn function_body(p: Toks, src: [u8], k: u64) -> u64 {
+    let j: u64 = k
+    if tk(p, j) == '*' { j += 1 }
+    if tk(p, j) == T_ID { j += 1 }
+    signature_body(p, src, j)
+}
+
+/// Like `function_body`, starting at the type parameters or the `(`.
+priv fn signature_body(p: Toks, src: [u8], k: u64) -> u64 {
+    let j: u64 = k
+    if tk(p, j) == '<' { j = past_angles(p, j) }
+    if j == NOPE || tk(p, j) != '(' { return NOPE }
+    j = past(p, j)
+    if tk(p, j) == ':' {
+        j = past_type(p, src, j + 1)
+        if j == NOPE { return NOPE }
+        while tk(p, j) == '%' && tk(p, j + 1) == T_ID { j += 2 }     // Flow `%checks`
+    }
+    if tk(p, j) == '{' { return j }
+    if j >= p.t.len() || tk(p, j) == ';' || tk(p, j) == ',' || is_close(tk(p, j)) || fresh_line(p, j) { return 0 }
+    NOPE
+}
+
+priv fn is_member_modifier(p: Toks, src: [u8], k: u64) -> bool {
+    tw(p, src, k, "async") || tw(p, src, k, "get") || tw(p, src, k, "set") || tw(p, src, k, "static") || tw(p, src, k, "public") || tw(p, src, k, "private") || tw(p, src, k, "protected") || tw(p, src, k, "readonly") || tw(p, src, k, "abstract") || tw(p, src, k, "override") || tw(p, src, k, "declare") || tw(p, src, k, "accessor")
+}
+
+/// What is known about braces when the tokens inside them are reached (token indices): `bodies` opens
+/// a class or interface body, whose members `class_members` handles; `code` opens a function body.
+/// `named` are `class` keywords of classes named after a variable.
+priv struct Braces { bodies: Set<u32>, code: Set<u32>, named: Set<u32> }
+
+/// Walks the members of the class or interface body opened at `open`.
+priv fn class_members(p: Toks, src: [u8], open: u64, mut br: Braces, mut x: Extents) {
+    let close: u64 = past(p, open) - 1
+    let j: u64 = open + 1
+    while j < close {
+        if tk(p, j) == ';' || tk(p, j) == ',' { j += 1; continue }
+        let from: u64 = j
+        while tk(p, j) == '@' {
+            if pair(p, j, '@', '@') { j += 2; break }       // Flow's `@@iterator(): T`
+            j = past_decorator(p, j)
+            if j == NOPE || j >= close { put_unknown(p, mut x, from); return }
+        }
+        from = j          // decorators are evaluated outside the member
+        while is_member_modifier(p, src, j) {
+            let nx: u8 = tk(p, j + 1)
+            if nx == T_ID || nx == '[' || nx == '#' || nx == '*' || nx == T_LIT || is_digit(nx) || nx == '+' || (nx == '{' && tw(p, src, j, "static")) { j += 1 } else { break }
+        }
+        if tk(p, j) == '{' { br.code.insert(j.to_u32()); j = past(p, j); continue }      // static block
+        if tk(p, j) == '*' || tk(p, j) == '+' || tk(p, j) == '-' { j += 1 }
+        if tk(p, j) == '#' { j += 1 }
+        let name: u64 = NOPE
+        let c: u8 = tk(p, j)
+        if c == T_ID { name = j; j += 1 }
+        else if c == T_LIT { j += 1 }
+        else if c == '[' { j = past(p, j) }
+        else if is_digit(c) { while is_digit(tk(p, j)) { j += 1 } }
+        else if c != '(' && c != '<' { put_unknown(p, mut x, from); return }
+        if tk(p, j) == '?' || tk(p, j) == '!' { j += 1 }
+        if tk(p, j) == '(' || tk(p, j) == '<' {
+            let b: u64 = signature_body(p, src, j)
+            if b == NOPE { put_unknown(p, mut x, from); return }
+            if b != 0 {
+                br.code.insert(b.to_u32())
+                if name != NOPE { put_ext(p, mut x, from, past(p, b), name, K_METHOD); put_holes(p, src, mut x, from, j) }
+                j = past(p, b)
+            } else {
+                if name != NOPE { put_bodyless(p, mut x, name) }
+                j = past(p, if tk(p, j) == '<' { past_angles(p, j) } else { j })
+                if tk(p, j) == ':' { j = past_type(p, src, j + 1) }
+                if j == NOPE { put_unknown(p, mut x, from); return }
+            }
+            continue
+        }
+        if tk(p, j) == ':' {
+            j = past_type(p, src, j + 1)
+            if j == NOPE { put_unknown(p, mut x, from); return }
+        }
+        if tk(p, j) == '=' && !pair(p, j, '=', '>') {
+            let v: Init = read_init(p, src, j + 1)
+            if v.end == NOPE {
+                j = resume(p, src, j)
+                put_unknown_range(p, mut x, from, j)
+                continue
+            }
+            put_init(p, src, mut x, v, from, name, K_METHOD)
+            j = v.end
+        }
+        if j < close && tk(p, j) != ';' && tk(p, j) != ',' && !fresh_line(p, j) { put_unknown(p, mut x, from); return }
+    }
+}
+
+/// The `{` of the class (or interface) body whose header continues at `k`; NOPE when not found.
+priv fn class_body(p: Toks, src: [u8], k: u64, nest: u32) -> u64 {
+    let j: u64 = k
+    while j < p.t.len() {
+        let c: u8 = p.t[j].kind
+        if c == '{' { return if tw(p, src, j - 1, "extends") && j > k { NOPE } else { j } }
+        if tw(p, src, j, "class") && j > k {
+            // `class A extends class {...} {...}`
+            if nest > 8u32 || !tw(p, src, j - 1, "extends") { return NOPE }
+            let b: u64 = class_body(p, src, j + 1, nest + 1u32)
+            if b == NOPE { return NOPE }
+            j = past(p, b)
+            continue
+        }
+        if j > k && tw(p, src, j, "function") && tw(p, src, j - 1, "extends") {
+            let b: u64 = function_body(p, src, j + 1)
+            if b == NOPE || b == 0 { return NOPE }
+            j = past(p, b)
+            continue
+        }
+        // the next definition starts: malformed. Stopping here keeps all header scans together linear.
+        if j > k && tk(p, j + 1) == T_ID && (tw(p, src, j, "interface") || tw(p, src, j, "enum")) { return NOPE }
+        if c == '<' {
+            j = past_angles(p, j)
+            if j == NOPE { return NOPE }
+            continue
+        }
+        if is_close(c) || c == ';' || c == '=' { return NOPE }
+        j = if is_open(c) { past(p, j) } else { j + 1 }
+    }
+    NOPE
+}
+
+/// What a `{` opens, as far as the tokens around it make that certain.
+const B_UNSURE: u8 = 0u8
+const B_OBJECT: u8 = 1u8       // object literal, pattern or object type
+const B_CODE: u8 = 2u8         // statements, or the expression in a template or JSX hole
+
+/// Whether the `:` before the `{` at `b`, inside the `switch` body at `r`, follows a `case` or `default`.
+priv fn after_case(p: Toks, src: [u8], b: u64, r: u64) -> bool {
+    let i: u64 = b - 2
+    let steps: u32 = 0u32
+    while i > r && steps < 64u32 {
+        let c: u8 = tk(p, i)
+        if c == ';' || c == '?' { return false }
+        if !is_property(p, i) && (tw(p, src, i, "case") || tw(p, src, i, "default")) { return true }
+        i = if is_close(c) { p.mate[i].to_u64() - 1 } else { i - 1 }
+        steps += 1u32
+    }
+    false
+}
+
+priv fn brace_kind(p: Toks, src: [u8], o: u64, br: Braces) -> u8 {
+    let b: u64 = o
+    let value: bool = false       // climbed out of `key: {`: only an object around it settles anything
+    for step in 0..64 {
+        let r: u32 = p.par[b]
+        let k: u8 = B_UNSURE
+        if br.bodies.contains(b.to_u32()) || b == 0 { return B_UNSURE }
+        let q: u8 = tk(p, b - 1)
+        if br.code.contains(b.to_u32()) || (r != NONE32 && tk(p, r.to_u64()) == T_OPEN) { k = B_CODE }
+        else if q == '=' || q == '(' || q == ',' || q == '[' || q == '<' || q == '?' || q == '&' || q == '|' { k = B_OBJECT }
+        else if q == ')' || q == ';' || (b >= 2 && pair(p, b - 2, '=', '>')) { k = B_CODE }
+        else if q == T_ID && !is_property(p, b - 1) {
+            if (tw(p, src, b - 1, "return") || tw(p, src, b - 1, "default")) && !fresh_line(p, b) { k = B_OBJECT }
+            if tw(p, src, b - 1, "else") || tw(p, src, b - 1, "do") || tw(p, src, b - 1, "try") || tw(p, src, b - 1, "finally") || tw(p, src, b - 1, "catch") { k = B_CODE }
+        } else if q == ':' && r != NONE32 {
+            let up: u8 = tk(p, r.to_u64())
+            if up == '(' || up == '[' { k = B_OBJECT }
+            else if r > 0u32 && tk(p, r.to_u64() - 1) == ')' && after_case(p, src, b, r.to_u64()) { k = B_CODE }
+            else if up == '{' { value = true; b = r.to_u64(); continue }
+        }
+        return if value && k != B_OBJECT { B_UNSURE } else { k }
+    }
+    B_UNSURE
+}
+
+/// Handles `name(...)`, `name<T>(...)` or `name?(...)` at `k` inside the brace `o` when it is a member of
+/// an object literal or type; false when it is something else, for the caller to look at.
+priv fn object_member(p: Toks, src: [u8], k: u64, o: u64, mut br: Braces, mut x: Extents) -> bool {
+    if is_signature(p, src, k) {
+        // among statements this is a conditional expression, `hit ? (a) : b`
+        if brace_kind(p, src, o, br) == B_OBJECT { put_bodyless(p, mut x, k) } else { put_unknown_range(p, mut x, k, k + 1) }
+        return true
+    }
+    if tk(p, k + 1) == '?' {
+        // a signature with a type that was not understood, or a conditional expression
+        if signature_params(p, src, k) == NOPE { return false }
+        put_unknown_range(p, mut x, k, k + 1)
+        return true
+    }
+    let q: u64 = k
+    while q > 0 && (tk(p, q - 1) == '*' || is_member_modifier(p, src, q - 1)) { q -= 1 }
+    if q == 0 || !(tk(p, q - 1) == '{' || tk(p, q - 1) == ',') { return false }
+    let head: bool = tw(p, src, k, "if") || tw(p, src, k, "for") || tw(p, src, k, "while") || tw(p, src, k, "switch") || tw(p, src, k, "with")
+    let func: bool = tw(p, src, k, "function")
+    let b: u64 = signature_body(p, src, k + 1)
+    if b == 0 { return false }
+    let kind: u8 = brace_kind(p, src, o, br)
+    if (head || func) && kind == B_CODE { return false }
+    if b == NOPE {
+        // a call such as `{ f(x).y }`, unless a return type follows that was not understood
+        let a: u64 = if tk(p, k + 1) == '<' { past_angles(p, k + 1) } else { k + 1 }
+        if a != NOPE && tk(p, a) == '(' && tk(p, past(p, a)) == ':' { put_unknown(p, mut x, q); return true }
+        return false
+    }
+    // `name(...) {` on one line is a method wherever it is valid, except for the words above. With `{` on
+    // its own line it may be a call and a block, also after a comma. Flow has `match (x) {...}` expressions,
+    // and `return (a): T => class {...}` looks like a method with a return type.
+    if kind != B_OBJECT && (tw(p, src, k, "match") || tw(p, src, k, "return") || tw(p, src, k, "throw") || tw(p, src, k, "yield") || wants_operand(p, src, k)) {
+        put_unknown_range(p, mut x, q, past(p, b))
+    } else if kind == B_OBJECT || (!head && !func && !fresh_line(p, b)) {
+        br.code.insert(b.to_u32())
+        put_ext(p, mut x, q, past(p, b), k, K_FUNC)
+        put_holes(p, src, mut x, q, k + 1)
+    } else if kind == B_UNSURE { put_unknown_range(p, mut x, q, past(p, b)) }
+    else { return false }
+    true
+}
+
+/// Declarators after `const`/`let`/`var` at `k`: names functions and anonymous classes assigned to a
+/// variable. An unindented declaration (or a `declare`d one) also defines its other names.
+priv fn js_vars(p: Toks, src: [u8], k: u64, mut br: Braces, mut x: Extents) {
+    let b0: u64 = k
+    while b0 > 0 && p.t[b0 - 1].line == p.t[k].line && k - b0 < 4 { b0 -= 1 }
+    let bs: u64 = p.t[b0].s.to_u64()
+    let outer: bool = !(k > 0 && tk(p, k - 1) == '(') && (bs == 0 || src[bs - 1] == '\n' || (bs == 3 && src[0] == 0xEFu8) || (k > 0 && (tw(p, src, k - 1, "declare") || tw(p, src, k - 1, "export"))) || is_module_body(p, src, p.par[k]))
+    let j: u64 = k + 1
+    while true {
+        let name: u64 = NOPE
+        let from: u64 = j
+        if tk(p, j) == T_ID && !tw(p, src, j, "enum") { name = j; j += 1 }
+        else if tk(p, j) == '{' || tk(p, j) == '[' { j = past(p, j) }
+        else { return }
+        if tk(p, j) == '!' { j += 1 }
+        let bodied: bool = false
+        if tk(p, j) == ':' {
+            j = past_type(p, src, j + 1)
+            if j == NOPE { put_unknown_range(p, mut x, from, resume(p, src, from)); return }
+        }
+        if tk(p, j) == '=' && !pair(p, j, '=', '=') && !pair(p, j, '=', '>') {
+            let v: Init = read_init(p, src, j + 1)
+            if v.end == NOPE { put_unknown_range(p, mut x, from, resume(p, src, from)); return }
+            put_init(p, src, mut x, v, from, name, K_FUNC)
+            if v.rel != FN_NONE {
+                bodied = v.rel == FN_NAMED
+                j = v.end
+            } else {
+                if name != NOPE && tw(p, src, j + 1, "class") && (tk(p, j + 2) == '{' || tk(p, j + 2) == '<' || tw(p, src, j + 2, "extends") || tw(p, src, j + 2, "implements")) {
+                    let b: u64 = class_body(p, src, j + 2, 0u32)
+                    if b == NOPE { put_unknown(p, mut x, from); return }
+                    // not `class {...}.name` or `class {...} as T && x`
+                    if past_casts(p, src, past(p, b)) == v.end {
+                        put_ext(p, mut x, from, past(p, b), name, K_CLASS)
+                        br.named.insert((j + 1).to_u32())
+                        bodied = true
+                    }
+                } else if name != NOPE && wrapped_class(p, src, j + 1) { put_unknown_range(p, mut x, from, v.end) }
+                j = v.end
+            }
+        }
+        if name != NOPE && outer && !bodied { put_bodyless(p, mut x, name) }
+        if tk(p, j) != ',' {
+            // anything but the end of the declaration means that it was not understood
+            let done: bool = j >= p.t.len() || tk(p, j) == ';' || is_close(tk(p, j)) || fresh_line(p, j) || tw(p, src, j, "of") || tw(p, src, j, "in")
+            if !done { put_unknown_range(p, mut x, from, resume(p, src, from)) }
+            return
+        }
+        j += 1
+    }
+}
+
+/// Whether the brace at `o` opens a namespace or module body, whose variables are definitions.
+priv fn is_module_body(p: Toks, src: [u8], o: u32) -> bool {
+    if o == NONE32 || o < 2u32 { return false }
+    let i: u64 = o.to_u64() - 1
+    if tw(p, src, i, "global") && tw(p, src, i - 1, "declare") { return true }
+    while i >= 2 && tk(p, i) == T_ID && tk(p, i - 1) == '.' { i -= 2 }
+    i >= 1 && (tw(p, src, i - 1, "module") || tw(p, src, i - 1, "namespace"))
+}
+
+/// Whether `name` at `k`, somewhere in braces, is a method signature of an object type:
+/// `name(...): T`, `name<T>(...): T` or `name?(...): T` at the start of a member, with no body after it.
+priv fn is_signature(p: Toks, src: [u8], k: u64) -> bool {
+    let a: u64 = signature_params(p, src, k)
+    a != NOPE && signature_body(p, src, a) == 0
+}
+
+/// The `(` of what looks like the start of such a signature, whatever its type; else NOPE.
+priv fn signature_params(p: Toks, src: [u8], k: u64) -> u64 {
+    let q: u8 = if k > 0 { p.t[k - 1].kind } else { 0u8 }
+    let starts: bool = q == '{' || q == ',' || q == ';' || (fresh_line(p, k) && (is_close(q) || q == T_LIT || q == '>' || is_digit(q) || (q == T_ID && !tw(p, src, k - 1, "case"))))
+    if !starts { return NOPE }
+    let a: u64 = if tk(p, k + 1) == '?' { k + 2 } else { k + 1 }
+    if tk(p, a) == '<' { a = past_angles(p, a) }
+    if a != NOPE && tk(p, a) == '(' && tk(p, past(p, a)) == ':' { a } else { NOPE }
+}
+
+priv fn js_extents(p: Toks, src: [u8], mut x: Extents) {
+    let br = Braces { bodies: Set.new(), code: Set.new(), named: Set.new() }
+    for k in 0..p.t.len() {
+        if p.t[k].kind != T_ID { continue }
+        let prev: u8 = if k > 0 { p.t[k - 1].kind } else { 0u8 }
+        if prev == '.' && is_property(p, k) { continue }
+        let nx: u8 = tk(p, k + 1)
+        let same: bool = !fresh_line(p, k + 1)
+        // first, as a member may be named like a keyword: `{ function(x) {...}, catch(e) {...} }`
+        let o: u32 = p.par[k]
+        let call: bool = nx == '(' || nx == '<' || (nx == '?' && (tk(p, k + 2) == '(' || tk(p, k + 2) == '<'))
+        if call && o != NONE32 && tk(p, o.to_u64()) == '{' && !br.bodies.contains(o) && object_member(p, src, k, o.to_u64(), mut br, mut x) { continue }
+        if tw(p, src, k, "function") && (nx == T_ID || nx == '*' || nx == '(' || nx == '<') {
+            let name: u64 = if nx == '*' { k + 2 } else { k + 1 }
+            let b: u64 = function_body(p, src, k + 1)
+            if b != NOPE && b != 0 { br.code.insert(b.to_u32()) }
+            if b == NOPE { put_unknown(p, mut x, k) }
+            else if tk(p, name) != T_ID { continue }
+            else if b == 0 { put_bodyless(p, mut x, name) }
+            else { put_ext(p, mut x, k, past(p, b), name, K_FUNC); put_holes(p, src, mut x, k, k) }
+        } else if (tw(p, src, k, "component") || tw(p, src, k, "hook")) && nx == T_ID && same && (tk(p, k + 2) == '(' || tk(p, k + 2) == '<') {
+            // Flow component / hook syntax
+            let j: u64 = if tk(p, k + 2) == '<' { past_angles(p, k + 2) } else { k + 2 }
+            if j == NOPE || tk(p, j) != '(' { put_unknown(p, mut x, k); continue }
+            j = past(p, j)
+            if tk(p, j) == ':' || tw(p, src, j, "renders") { j = past_type(p, src, j + 1) }
+            if tk(p, j) == '{' { br.code.insert(j.to_u32()); put_ext(p, mut x, k, past(p, j), k + 1, K_FUNC); put_holes(p, src, mut x, k, k + 1) } else { put_unknown(p, mut x, k) }
+        } else if tw(p, src, k, "class") && (nx == T_ID || nx == '{' || nx == '<') {
+            let b: u64 = class_body(p, src, k + 1, 0u32)
+            if b == NOPE { put_unknown(p, mut x, k); continue }
+            br.bodies.insert(b.to_u32())
+            if nx == T_ID && !tw(p, src, k + 1, "extends") && !tw(p, src, k + 1, "implements") { put_ext(p, mut x, k, past(p, b), k + 1, K_CLASS) }
+            else if !br.named.contains(k.to_u32()) { x.exts.push(Ext { s: p.t[b].s, e: end_at(p, past(p, b)), ns: 0u32, ne: 0u32, kind: K_ANON }) }
+            class_members(p, src, b, mut br, mut x)
+        } else if (tw(p, src, k, "interface") || tw(p, src, k, "enum")) && nx == T_ID && same {
+            let b: u64 = class_body(p, src, k + 2, 0u32)
+            if b == NOPE { put_unknown(p, mut x, k); continue }
+            // Flow's nameless `interface extends A {...}` type
+            if tw(p, src, k + 1, "extends") { put_unknown_range(p, mut x, k, past(p, b)); continue }
+            put_ext(p, mut x, k, past(p, b), k + 1, K_TYPE)
+            if tw(p, src, k, "interface") {
+                br.bodies.insert(b.to_u32())
+                class_members(p, src, b, mut br, mut x)
+            }
+        } else if (tw(p, src, k, "namespace") || tw(p, src, k, "module")) && nx == T_ID && same {
+            let name: u64 = k + 1
+            while tk(p, name + 1) == '.' && tk(p, name + 2) == T_ID { name += 2 }
+            if tk(p, name + 1) == '{' { br.code.insert((name + 1).to_u32()); put_ext(p, mut x, k, past(p, name + 1), name, K_MOD) }
+        } else if (tw(p, src, k, "type") || tw(p, src, k, "opaque")) && nx == T_ID && same && (tk(p, k + 2) == '=' || tk(p, k + 2) == '<' || (k > 0 && tw(p, src, k - 1, "opaque"))) {
+            put_bodyless(p, mut x, k + 1)
+        } else if declares_const(p, src, k) || tw(p, src, k, "let") || tw(p, src, k, "var") {
+            js_vars(p, src, k, mut br, mut x)
+        }
+    }
+}
+
+// ---- lookup ----
+
+/// Order of extents over the same bytes, outermost first: `(a = class K {})` has a hole and a class.
+priv fn rank(kind: u8) -> u8 { if kind == K_HOLE { 0u8 } else if kind == K_ANON { 1u8 } else if kind == K_UNKNOWN { 3u8 } else { 2u8 } }
+
+/// Whether `a` comes before `b`: by start, outer ones first. Of holes over the same bytes, as in
+/// `const f = function g(a = 1) {}`, the one cut out of the outer extent is first.
+priv fn before(a: Ext, b: Ext) -> bool {
+    if a.s != b.s { return a.s < b.s }
+    if a.e != b.e { return a.e > b.e }
+    if a.kind != b.kind { return rank(a.kind) < rank(b.kind) }
+    a.ns < b.ns
+}
+
+/// Fills the lookup tables of `x`. Extents nest; should two ever overlap partially, nothing in the
+/// file can be trusted and `ok` is cleared.
+priv fn index_extents(mut x: Extents) {
+    let ex: Vec<Ext> = std.mem.take(mut x.exts)
+    ex.sort_by { (a: Ext, b: Ext) -> Ordering => if before(a, b) { .Less } else if before(b, a) { .Greater } else { .Equal } }
+    let st: Vec<u32> = []
+    for i in 0..ex.len() + 1 {
+        let s: u32 = if i < ex.len() { ex[i].s } else { NONE32 }
+        while st.len() > 0 && ex[st[st.len() - 1].to_u64()].e <= s {
+            x.cuts.push(ex[st[st.len() - 1].to_u64()].e)
+            st.truncate(st.len() - 1)
+            x.owner.push(if st.len() == 0 { NONE32 } else { st[st.len() - 1] })
+        }
+        if i == ex.len() { break }
+        let up: u32 = if st.len() == 0 { NONE32 } else { st[st.len() - 1] }
+        if up != NONE32 && ex[i].e > ex[up.to_u64()].e { x.ok = false }
+        x.parent.push(up)
+        x.cuts.push(s)
+        x.owner.push(i.to_u32())
+        st.push(i.to_u32())
+        // a hole belongs to what is around the extent it is cut out of
+        let r: u32 = up
+        let again: bool = up != NONE32 && ex[i].kind == K_HOLE && ex[up.to_u64()].kind == K_HOLE && ex[up.to_u64()].s == ex[i].s && ex[up.to_u64()].e == ex[i].e
+        if ex[i].kind == K_HOLE && !again {
+            while r != NONE32 && (ex[r.to_u64()].s != ex[i].ns || ex[r.to_u64()].kind == K_HOLE) { r = x.parent[r.to_u64()] }
+            if r != NONE32 { r = x.parent[r.to_u64()] }
+        }
+        if ex[i].kind == K_HOLE || ex[i].kind == K_ANON { x.real.push(if r == NONE32 { NONE32 } else { x.real[r.to_u64()] }) }
+        else { x.real.push(i.to_u32()) }
+        if rank(ex[i].kind) == 2u8 { x.names.insert(ex[i].ns) }
+    }
+    x.exts = ex
+    for b in x.bodyless { x.names.insert(b.s); x.sig_lines.insert(b.line) }
+}
+
+/// Index of the innermost extent containing byte `at`, or NONE32.
+priv fn innermost(x: Extents, at: u32) -> u32 {
+    let lo: u64 = 0
+    let hi: u64 = x.cuts.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2
+        if x.cuts[mid] <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { NONE32 } else { x.owner[lo - 1] }
+}
+
+priv fn text_at(src: [u8], s: u32, e: u32) -> str {
+    std.text.from_utf8_slice(src[s.to_u64()..e.to_u64()]) catch { std.Malformed { .. } => "?" }
+}
+
+/// Label for one identifier occurrence at bytes `[at, ..)` on `line`.
+priv fn enclosing_at(lang: u8, src: [u8], x: Extents, at: u32, line: u32) -> str {
+    if x.names.contains(at) { return "(definition)" }
+    let in_: u32 = innermost(x, at)
+    let i: u32 = if in_ == NONE32 { NONE32 } else { x.real[in_.to_u64()] }
+    let kind: u8 = if i == NONE32 { 0u8 } else { x.exts[i.to_u64()].kind }
+    if kind == K_UNKNOWN { return "?" }
+    // on the line of a definition without a body: neither inside it nor clearly outside
+    if kind != K_FUNC && kind != K_METHOD && lang != LANG_PY && x.sig_lines.contains(line) { return "?" }
+    if i == NONE32 { return "(top level)" }
+    let e: Ext = x.exts[i.to_u64()]
+    let nm: str = text_at(src, e.ns, e.ne)
+    if kind == K_METHOD {
+        let up: u32 = x.parent[i.to_u64()]
+        let o: u64 = up.to_u64()
+        if up != NONE32 && (x.exts[o].kind == K_CLASS || x.exts[o].kind == K_TYPE) {
+            let q: str = text_at(src, x.exts[o].ns, x.exts[o].ne)
+            q.push(".")
+            q.push(nm)
+            return q
+        }
+        // a nameless class in a declaration that was not understood may be named by it
+        if up != NONE32 && x.exts[o].kind == K_ANON && x.parent[o] != NONE32 && x.exts[x.parent[o].to_u64()].kind == K_UNKNOWN { return "?" }
+    }
+    nm
+}
+
+/// A hit described: the label and the byte offset of the occurrence it is about (NONE32: not found).
+pub struct Place { label: str, at: u32 }
+
+/// Index of the first identifier on `line` or after it (they are in source order).
+priv fn first_on_line(ids: [Tok], line: u32) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = ids.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo) / 2
+        if ids[mid].line < line { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Enclosing definition of the occurrences of `name` on `line`: a name (`Class.method` for members),
+/// `(definition)`, `(top level)`, or `?` when unknown or when occurrences on the line disagree.
+/// `sc` is the plain scan of the same bytes (the one the index is made from).
+pub fn enclosing(lang: u8, src: [u8], x: Extents, sc: Scan, name: str, line: u32) -> Place {
+    let got: str = ""
+    let at: u32 = NONE32
+    for pass in 0..2 {
+        // the index's identifiers, then those of the extent scan
+        let ids: [Tok] = if pass == 0 { sc.idents.view_of() } else { x.ids.view_of() }
+        let lo: u64 = first_on_line(ids, line)
+        while lo < ids.len() && ids[lo].line == line {
+            let t: Tok = ids[lo]
+            lo += 1
+            if !word_is(src, t.s.to_u64(), t.e.to_u64(), name) { continue }
+            let r: str = if x.ok { enclosing_at(lang, src, x, t.s, line) } else { "?" }
+            if r == "(definition)" { return Place { label: r, at: t.s } }
+            if got == "" { got = r; at = t.s } else if got != r { got = "?" }
+        }
+    }
+    if got == "" { got = "?" }
+    Place { label: got, at }
+}
+
+/// Byte offsets at which the lines of `src` start.
+pub fn line_starts(src: [u8]) -> Vec<u32> {
+    let v: Vec<u32> = [0u32]
+    for i in 0..src.len() { if src[i] == '\n' { v.push((i + 1).to_u32()) } }
+    v
+}
+
+/// Appends the line of `src` that starts at byte `start`: trimmed, control bytes blanked. A line of
+/// more than `max` characters is cut to `max`, with `…` where text was left out, such that the
+/// `len` bytes at `at` (NONE32: anywhere) stay visible.
+pub fn push_line_text(mut out: std.bytes.Bytes, src: [u8], start: u32, at: u32, len: u64, max: u64) {
+    let s: u64 = start.to_u64()
+    let e: u64 = s
+    while e < src.len() && src[e] != '\n' { e += 1 }
+    while s < e && is_ws(src[s]) { s += 1 }
+    while e > s && is_ws(src[e - 1]) { e -= 1 }
+    let valid: bool = src[s..e].is_valid_utf8()
+    // characters: in the line, before `at`, and in the name
+    let total: u64 = 0
+    let before: u64 = 0
+    let width: u64 = 0
+    for i in s..e {
+        if valid && src[i] >= 128u8 && src[i] < 192u8 { continue }
+        total += 1
+        if at != NONE32 && i < at.to_u64() { before += 1 }
+        if at != NONE32 && i >= at.to_u64() && i < at.to_u64() + len { width += 1 }
+    }
+    let from: u64 = 0      // first and end character shown
+    let to: u64 = total
+    if total > max {
+        if before + width < max { to = max - 1 }
+        else {
+            let room: u64 = max - 2
+            from = if width >= room { before } else { before - std.num.min(before, (room - width) / 2) }
+            if from + room + 1 >= total { from = total - (max - 1) } else { to = from + room }
+        }
+    }
+    if from > 0 { out.push_str("…") }
+    let n: u64 = 0         // characters started so far
+    for i in s..e {
+        let c: u8 = src[i]
+        if !(valid && c >= 128u8 && c < 192u8) { n += 1 }
+        if n <= from || n > to { continue }
+        out.push_byte(if c < 32u8 || c == 127u8 { ' ' } else if c >= 128u8 && !valid { '?' } else { c })
+    }
+    if to < total { out.push_str("…") }
+}

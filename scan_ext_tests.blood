@@ -1,0 +1,446 @@
+/// Tests for the lexical extent scan behind `refs --context`.
+namespace bci
+
+priv fn sample(lang: u8) -> str {
+    if lang == LANG_JS {
+        return "import {a} from 'x'\r\nexport default class K extends B<{x: 1}> {\n  #p = 1\n  static async m(a: T): Promise<void> { return `a$${ {b: `c`} }d` }\n  h = () => { foo() }\n}\nconst el = <p title=\"it\">don't {x ? 'a' : \"}\"} // no\n</p>\nif (x) /[{]/.test(y)\nconst r = a / b / c, s = '\\'{'\nfunction* g<T>(x: {a: T}): {b: T} { let q = \"x\\\ny\" }\n/* { */ type A = {z: string}\nenum E { A1, B1 }"
+    }
+    if lang == LANG_PY {
+        return "import os\n@deco(1)\ndef f(a,\n      b=2) -> int:\n    \"\"\"doc\n    def no():\n    \"\"\"\n    return g(a) # {\n\nclass C(B):\n\tx = 1\n\tdef m(self): return f'{self.x!r}'\nX = {'a': '('}\nY = 'a\\\nb'\nif X == 1: pass"
+    }
+    if lang == LANG_RS {
+        return "#![allow(x)]\n#[derive(Debug, Clone)]\npub(crate) struct S<'a> { f: &'a str }\nimpl<'a> S<'a> {\n    pub const fn m(&self) -> char { let c = '{'; let d = '\\''; let r = r#\"}\"\"#; c }\n}\nmacro_rules! mm { ($$x:expr) => { $$x } }\n/* { /* } */ */\ntrait T1 { fn sig(&self); fn dflt() { let z = \"a\n}b\"; } }\nstatic mut ZZ: u8 = b'{';"
+    }
+    if lang == LANG_GO {
+        return "package p\nimport (\n\t\"fmt\"\n)\nconst (\n\tA1 = iota\n\tB1\n)\nfunc (s *Srv) Run(a int) (x, y int) {\n\tfoo := func(b int) int { return b }\n\tr := '{'\n\tq := `}\n`\n}\ntype (\n\tI1 interface {\n\t\tRead(p []byte) (n int, err error)\n\t}\n)\nvar h = func() { fmt.Println() }\n"
+    }
+    "namespace q\npub fn Ix.add(mut ix: Ix, c: u8) needs { Fs } fails { E } {\n    if c == '{' { ix.go(\"a $${f(\"}\")} b\") }\n}\npub struct Zed { a: u32 }\ntrait Tt { fn sig(x: u8) -> u8 }\nconst QQ: str = r\"}\"\ntest \"x\" { assert add(1) }\n"
+}
+
+/// `line:enclosing;` for every line that refers to `name`.
+priv fn who(lang: u8, text: str, name: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let src = bytes.view_of()
+    let sc = Scan.new()
+    scan_source(lang, src, mut sc)
+    let x = scan_extents(lang, src)
+    let out: str = ""
+    let last: u32 = 0u32
+    for t in sc.idents {
+        if t.line == last || src[t.s.to_u64()..t.e.to_u64()] != std.bytes.of_str(name).view_of() { continue }
+        last = t.line
+        std.text.push_u64(mut out, t.line.to_u64())
+        out.push(":")
+        out.push(enclosing(lang, src, x, sc, name, t.line).label)
+        out.push(";")
+    }
+    out
+}
+
+test "extent: python nesting, decorators, signatures" {
+    let s: str = "hit()\n@hit\n@deco(1,\n  hit)\ndef a(x,\n      y=hit) -> Dict[str, int]:\n    # comment at column 4\n# comment at column 0\n    def b(): return hit\n    hit()\n\nhit()\n"
+    assert who(LANG_PY, s, "hit") == "1:(top level);2:(top level);4:(top level);6:(top level);9:b;10:a;12:(top level);"
+}
+
+test "extent: python classes, methods, class body" {
+    let s: str = "class C(hit):\n    v = hit\n    if hit:\n        async def m(self):\n            hit()\n    class D:\n        def n(self): hit()\n    hit()\nX = hit\n"
+    assert who(LANG_PY, s, "hit") == "1:(top level);2:C;3:C;5:C.m;7:D.n;8:C;9:(top level);"
+}
+
+test "extent: python strings, continuations, tabs" {
+    let s: str = "def a():\n    s = \"\"\"\ndef no():\n\"\"\"; hit()\n    t = 1 + \\\nhit\n    u = (\nhit)\n    v = 'def ('\n    hit()\n"
+    assert who(LANG_PY, s, "hit") == "4:a;6:a;8:a;10:a;"
+    assert who(LANG_PY, "def a():\n\tif x:\n\t\thit()\n        hit()\nhit()", "hit") == "3:a;4:a;5:(top level);"
+}
+
+test "extent: python definition names" {
+    assert who(LANG_PY, "def ff():\n    ff()\nff = ff\n", "ff") == "1:(definition);2:ff;3:(definition);"
+    assert who(LANG_PY, "@deco(ww=1)\ndef h(): pass\n", "ww") == "1:(top level);"
+}
+
+test "extent: ts functions, arrows, callbacks" {
+    let s: str = "hit()\nexport function a<T extends {x: 1}>(p: hit): {y: T} {\n  const b = async (q) => {\n    hit()\n  }\n  xs.map((x) => { hit() })\n  setTimeout(function () { hit() })\n  setTimeout(function named() { hit() })\n  hit()\n}\nconst c = (x: number): string => hit(x),\n  d = x => y => hit\nhit()\nlet e: (a: B) => void = function () { hit() }; hit2()\n"
+    assert who(LANG_JS, s, "hit") == "1:(top level);2:a;4:b;6:a;7:a;8:named;9:a;11:c;12:d;13:(top level);14:e;"
+}
+
+test "extent: ts arrow expression bodies end where the statement does" {
+    let s: str = "const a = () =>\n  hit\n    .x(1)\n    ? hit : b\nhit()\nconst f = () => <T,>(x: T) => foo<T, U>(x), g = hit\nconst h = () => x as Foo<T>\nhit()\n"
+    assert who(LANG_JS, s, "hit") == "2:a;4:a;5:(top level);6:?;8:(top level);"
+    assert who(LANG_JS, "const f = () => class A\n{\n  m() { hit() }\n}\nhit()", "hit") == "3:A.m;5:(top level);"
+}
+
+test "extent: ts classes and members" {
+    let s: str = "@Dec(hit)\nexport class C<T> extends B<{a: 1}> implements I, J {\n  p = hit\n  static #q: Map<string, T> = new Map<string, T>()\n  constructor(private x: hit) { super() }\n  get g(): hit { return 1 }\n  @dec(hit) async *m<U>(a = {}): Promise<void> {\n    const o = { k() { hit() }, l: () => hit }\n  }\n  arrow = async () => { hit() }\n  static { hit() }\n  [Symbol.iterator]() { hit() }\n  'quoted'() { hit() }\n  last() { hit() }\n}\nconst K = class { z() { hit() } }\nhit()"
+    assert who(LANG_JS, s, "hit") == "1:(top level);3:C;5:C.constructor;6:C.g;7:C;8:?;10:C.arrow;11:C;12:C;13:C;14:C.last;16:K.z;17:(top level);"
+}
+
+test "extent: ts body-less definitions" {
+    let s: str = "type A = hit\ninterface I extends hit {\n  p: hit\n  m(a: hit): void\n}\nabstract class C {\n  abstract n(a: hit): void;\n  o() { hit() }\n}\nfunction f(a: hit): void;\nfunction f(a) { type L = hit }\nconst X = hit\nexport default hit\nnamespace N { hit() }\nenum E { a = hit }\n"
+    assert who(LANG_JS, s, "hit") == "1:?;2:I;3:I;4:?;7:?;8:C.o;10:?;11:f;12:?;13:(top level);14:N;15:E;"
+    assert who(LANG_JS, "type AA = AA\nabstract class C {\n  abstract AA(): void\n}\n", "AA") == "1:(definition);3:(definition);"
+}
+
+test "extent: object type signatures and flow declarations" {
+    assert who(LANG_JS, "type A = {\n  hit(a: b): void,\n  foo(a: hit): void;\n  hit<T>(): T\n  hit(): U\n}\nhit()", "hit") == "2:(definition);3:?;4:(definition);5:(definition);7:(top level);"
+    assert who(LANG_JS, "function f(x) {\n  g\n  hit(x)\n  switch (x) { case\n hit(x): y() }\n  return x\n    ? hit(x)\n    : 1\n}", "hit") == "3:f;5:f;7:f;"
+    assert who(LANG_JS, "declare class C {\n  static A: 0x80a9;\n  A: 0x80a9;\n  @@iterator(): Iterator<hit>;\n  m(): hit;\n  b: hit;\n}\nhit()", "hit") == "4:?;5:?;6:C;8:(top level);"
+}
+
+test "extent: ts braces in strings, comments, templates, regexes" {
+    let s: str = "function a() {\n  x = '}' + \"}\" // }\n  /* } */ y = `}$${ hit({a: `}`}) }}`\n  z = /[}]}/.test(q) || /}/g\n  hit()\n}\nhit()\n"
+    assert who(LANG_JS, s, "hit") == "3:a;5:a;7:(top level);"
+}
+
+test "extent: jsx text and attributes are not code" {
+    let s: str = "const A = () => (\n  <p a=\"it's {\" b={hit}>\n    don't } // `\n    {xs.map(x => <br/>)} {/* } */}\n    <></>\n  </p>\n)\nfunction B() { return hit }\nconst c = <T,>(x: T) => x, d = a < b, e = <any>hit\nhit()\n"
+    assert who(LANG_JS, s, "hit") == "2:A;8:B;9:?;10:(top level);"
+}
+
+test "extent: rust" {
+    let s: str = "use hit;\npub(crate) fn a<'x, T: Fn(u8) -> u8>(p: &'x hit) -> [u8; 3]\nwhere T: hit\n{\n    let c = '{'; let d = b'}'; let r = r#\"}\"#; /* } /* } */ */\n    let f = |x| { hit(x) };\n    fn inner() { hit() }\n    const Q: u8 = hit;\n    hit()\n}\nstruct S { f: hit }\nstruct U(hit);\nimpl hit for S {\n    fn m(&self) { hit() }\n}\ntrait T {\n    fn sig(a: hit);\n    fn dflt() { hit() }\n}\nmod t { fn u() { hit() } hit!{} }\nconst X: u8 = hit;\ntype Y = hit;\nmacro_rules! mm { () => { hit } }\nhit!()"
+    assert who(LANG_RS, s, "hit") == "1:(top level);2:a;3:a;6:a;7:inner;8:a;9:a;11:S;12:?;13:(top level);14:m;17:?;18:T.dflt;20:?;21:?;22:?;23:mm;24:(top level);"
+}
+
+test "extent: go" {
+    let s: str = "package p\nfunc (s *S) Run(a hit) (x int, err error) {\n\tf := func(b int) { hit(b) }\n\tr := '{'\n\tq := `}\n` + \"}\" // }\n\tconst n = hit\n\thit()\n}\nfunc Gen[T any](a T) map[string]interface{} { return hit }\nfunc asm(a hit) int\ntype R interface {\n\tRead(p hit) error\n\thit\n}\ntype (\n\tS struct { f hit }\n\tF func(hit)\n)\nvar h = func() { hit() }\nvar _ = hit\nfunc one() { hit() }"
+    assert who(LANG_GO, s, "hit") == "2:Run;3:Run;7:Run;8:Run;10:Gen;11:?;13:?;14:R;17:S;18:?;20:?;21:(top level);22:one;"
+}
+
+test "extent: blood" {
+    let s: str = "pub fn Ix.add(mut ix: hit) -> u8 needs { Fs, Env } fails { E } {\n    let s = \"$${f(\"}\")} }\"\n    xs.sort_by { (a, b) => hit(a) }\n    if c == '}' { hit() }\n}\nstruct S { f: hit }\ntrait T {\n    fn sig(a: hit) -> u8\n    fn two(a: u8) needs { hit }\n}\nconst X: u8 = hit\ntest \"t\" { hit() }\n"
+    assert who(LANG_BLOOD, s, "hit") == "1:add;3:add;4:add;6:S;8:?;9:?;11:?;12:(top level);"
+}
+
+test "extent: several occurrences on one line" {
+    assert who(LANG_JS, "function a() { hit() } function b() { hit() }\nfunction hit() { hit() }\n", "hit") == "1:?;2:(definition);"
+}
+
+test "extent: crlf and missing final newline" {
+    for l in [LANG_JS, LANG_RS, LANG_GO, LANG_PY] {
+        let lf: str = if l == LANG_JS { "function a() {\n  hit()\n}\nhit()\nfunction b() { hit() }" } else if l == LANG_RS { "fn a() {\n  hit()\n}\nhit()\nfn b() { hit() }" } else if l == LANG_GO { "func a() {\n  hit()\n}\nhit()\nfunc b() { hit() }" } else { "def a():\n  x\n  hit()\nhit()\ndef b(): hit()" }
+        let want: str = if l == LANG_PY { "3:a;4:(top level);5:b;" } else { "2:a;4:(top level);5:b;" }
+        assert who(l, lf, "hit") == want
+        assert who(l, lf.replace("\n", "\r\n"), "hit") == want
+    }
+}
+
+test "extent: files that do not balance are unknown" {
+    assert who(LANG_JS, "function a() {\n  hit()\n", "hit") == "2:?;"
+    assert who(LANG_RS, "fn a() { hit() }}\n", "hit") == "1:?;"
+    assert who(LANG_GO, "func a() { hit(] }\n", "hit") == "1:?;"
+    assert who(LANG_PY, "def a():\n    hit()\n    x = '''\n", "hit") == "2:?;"
+    assert who(LANG_JS, "function a() { hit(); x = 'open\n}\n", "hit") == "1:?;"
+}
+
+/// Every truncation of every sample must scan without trapping.
+test "extent: truncated sources never crash" {
+    for l in 1..6 {
+        let b = std.bytes.of_str(sample(l.to_u8()))
+        for n in 0..b.len() {
+            let x = scan_extents(l.to_u8(), b.view_of()[0..n])
+            for e in x.exts { assert e.s <= e.e && e.e.to_u64() <= n }
+        }
+    }
+}
+
+test "source line excerpt" {
+    let src = std.bytes.of_str("a\r\n\t é\tbc  \r\nlast")
+    let ls: Vec<u32> = line_starts(src.view_of())
+    assert ls.len() == 3
+    let out = std.bytes.Bytes.new()
+    push_line_text(mut out, src.view_of(), ls[1], NONE32, 0, 160)
+    out.push_str("|")
+    push_line_text(mut out, src.view_of(), ls[1], NONE32, 0, 3)
+    out.push_str("|")
+    push_line_text(mut out, src.view_of(), ls[2], NONE32, 0, 160)
+    assert out.view_of() == std.bytes.of_str("é bc|é …|last").view_of()
+}
+
+/// The excerpt of `text` around its first `hit`, in 11 characters.
+priv fn cut(text: str) -> str {
+    let src = std.bytes.of_str(text)
+    let at: u64 = text.find("hit") catch { _ => 0 }
+    let out = std.bytes.Bytes.new()
+    push_line_text(mut out, src.view_of(), 0u32, at.to_u32(), 3, 11)
+    std.text.from_utf8_slice(out.view_of()) catch { std.Malformed { .. } => "bad" }
+}
+
+test "source line excerpt keeps the hit visible" {
+    assert cut("0123456hit1") == "0123456hit1"
+    assert cut("0123456hit12") == "0123456hit…"
+    assert cut("01234567hit12") == "…34567hit12"
+    assert cut("ééééééééééééhitéééééééééé") == "…éééhitééé…"
+    assert cut("ééééééééééééhit") == "…éééééééhit"
+    assert cut("aaaaaaaaaaaaaaaaaaaaahit;") == "…aaaaaahit;"
+}
+
+test "review 1: object methods with the brace on the next line" {
+    assert who(LANG_JS, "function outer(){ return { k:1, bar(x)\n {\n hit()\n } } }", "hit") == "3:bar;"
+    assert who(LANG_JS, "function outer(){ return { bar(x)\n {\n hit()\n } } }", "hit") == "3:bar;"
+    assert who(LANG_JS, "function outer(){\n switch (a) { case 1: { bar(x)\n {\n hit()\n } } } }", "hit") == "4:outer;"
+    assert who(LANG_JS, "function outer(){ bar(x)\n {\n hit()\n } }", "hit") == "3:outer;"
+    // a labelled block or a nested object: nothing on these tokens alone says which
+    assert who(LANG_JS, "function outer(){ k: { bar(x)\n {\n hit()\n } } }", "hit") == "3:?;"
+}
+
+test "review 2: function expressions that are bound, called or chained" {
+    assert who(LANG_JS, "function outer(){ var a = function(){\nhit()\n}.bind(this), b = function(){\n hit()\n } }", "hit") == "2:a;4:b;"
+    assert who(LANG_JS, "const total = function(){\n hit()\n}()\nconst t2 = function(){\n hit()\n}.call(x), b = function(){ hit() }\nconst u = function(){\n hit()\n}\n(x)", "hit") == "2:(top level);5:(top level);6:b;8:(top level);"
+    assert who(LANG_JS, "function outer(){ const v = function(){\n hit()\n}.other(1), b = () => {\n hit() } }", "hit") == "2:?;4:b;"
+}
+
+test "review 3: rust raw identifiers and macro-made names" {
+    assert who(LANG_RS, "fn r#type() {\n hit()\n}\nfn r#match(r#fn: u8) {\n hit(r#struct)\n}\nstruct S { r#type: hit }\ntrait r#try { fn r#in() { hit() } }", "hit") == "2:type;5:match;7:S;8:try.in;"
+    assert who(LANG_RS, "m! {\n fn [<get_ x>]() {\n hit()\n }\n fn $$n() {\n hit()\n }\n struct [<A B>] {\n x: hit }\n}\nfn a(f: fn(u8)) {\n hit()\n}", "hit") == "3:?;6:?;9:?;12:a;"
+    assert who(LANG_RS, "static A: &'static str = x;\nfn b() -> &'static hit {\n let p: *const hit = 1;\n hit() }", "hit") == "2:b;3:b;4:b;"
+}
+
+test "review 4: go groups with continuation lines" {
+    assert who(LANG_GO, "var (\n x = a ||\n  hit\n hit, y = 1,\n  hit\n)\nfunc f() {\n var (\n  z = b +\n   hit\n )\n}\nvar q = 1 +\n hit\ntype (\n A = B\n hit struct{}\n)", "hit") == "3:(top level);4:(definition);5:(top level);10:f;14:(top level);17:(definition);"
+}
+
+test "review 5: keyword-like property names and types end expressions" {
+    assert who(LANG_JS, "const f = () => x as () => void\nhit()", "hit") == "2:(top level);"
+    assert who(LANG_JS, "const isNew = () => props.new\nhit()\nconst g = () => a?.in\nhit()\nconst h = () => a! as new () => void\nhit()", "hit") == "2:(top level);4:(top level);6:(top level);"
+    assert who(LANG_JS, "class C { cb = noop as () => void\n render(){ hit() } }", "hit") == "2:C.render;"
+    assert who(LANG_JS, "const f = () => void\n hit()\nhit()", "hit") == "2:f;3:(top level);"
+}
+
+test "review 6: regexes after a closing bracket or keyword" {
+    assert who(LANG_JS, "function a(x){\n if (x) /{/.test(x)\n}\nfunction b(x){\n if (x) /}/.test(x)\n hit()\n}", "hit") == "6:b;"
+    assert who(LANG_JS, "function outer() {\n function inner() {\n if (x) {}\n /x\\}/.test(x)\n hit()\n if (x) {}\n /x\\{/.test(x)\n }\n}", "hit") == "5:?;"
+    assert who(LANG_JS, "function a(x){\n if (y) z; else /{/.test(x)\n}\nfunction b(x){\n do /}/.test(x); while (y)\n hit()\n}", "hit") == "6:b;"
+    assert who(LANG_JS, "function a(x){ return (x + 1) / 2 / f(x)[0] / 3 }\nfunction b() { hit() }", "hit") == "2:b;"
+    assert who(LANG_JS, "function b() { x = {} / 2; hit() }", "hit") == "1:b;"
+    assert who(LANG_JS, "function b() { x = y.of / 2 / 3; hit() }", "hit") == "1:b;"
+    assert who(LANG_JS, "function b() { for (x of /}/g) hit() }", "hit") == "1:?;"
+    assert who(LANG_JS, "function b() { x.if(y) / 2 / 3; hit() }", "hit") == "1:b;"
+}
+
+test "review 7: increment on the next line" {
+    assert who(LANG_JS, "const f = () => n\n++hit\nconst g = () => n++\nhit\nconst h = () => n\n  + hit", "hit") == "2:(top level);4:(top level);6:h;"
+}
+
+test "review 8: decorators and defaults are outside the definition" {
+    assert who(LANG_PY, "def outer():\n    @hit\n    def inner(value=hit()):\n        pass\n    class K(hit): pass\n", "hit") == "2:outer;3:outer;5:outer;"
+    assert who(LANG_JS, "function outer() {\n  function inner(a = hit(),\n    b: hit, { c = hit } = {}, d = () => hit) {}\n  @hit\n  class K {\n    @hit() m(@hit() x) {}\n    n(a = hit) {}\n  }\n  const z = (a = hit) => a\n}", "hit") == "2:outer;3:?;4:outer;6:K;7:K;9:outer;"
+}
+
+/// `const f = a=>a=>...=>hit` must be answered, not exhaust the stack.
+test "review 9: deep nesting" {
+    for unit in ["a=>", "(a)=>", "(a):(b)=>"] {
+        let s: str = "function g() { hit() }\nconst f = "
+        for i in 0..100000 { s.push(unit) }
+        s.push("hit\n")
+        assert who(LANG_JS, s, "hit") == "1:g;2:?;"
+    }
+}
+
+test "round 2: balanced but malformed classes do not read past the end" {
+    for tail in ["@", "@ @", "@a.", "@a<", "@a<b", "static", "static *", "#", "*", "get #", "m(@", "a =", "a:", "@a.b(", "[", "@@"] {
+        let s: str = "function outer() { hit() }\nclass C { "
+        s.push(tail)
+        if tail.contains("(") { s.push(")") }
+        if tail == "[" { s.push("]") }
+        s.push(" }")
+        assert who(LANG_JS, s, "hit") == "1:outer;" || who(LANG_JS, s, "hit") == "1:?;"
+    }
+    assert who(LANG_JS, "function outer() { hit() }\nclass C { @ }", "hit") == "1:outer;"
+    assert who(LANG_JS, "function f(@) { hit() }\nfunction g(@.) { hit() }\nfunction h(a = ) { hit() }", "hit") == "1:f;2:g;3:h;"
+}
+
+test "round 2: anonymous functions in holes and after commas" {
+    assert who(LANG_JS, "function outer() { return <Btn onClick={function () {\n hit()\n }} b={function (v) {\n hit(v)\n }}>{function (v) {\n hit(v)\n }}</Btn> }", "hit") == "2:outer;4:outer;6:outer;"
+    assert who(LANG_JS, "function outer() { return `$${function () {\n hit() }()} $${async function () {\n hit() }()}` }", "hit") == "2:outer;3:outer;"
+    assert who(LANG_JS, "function outer() { a.x = 1, function (e) {\n hit()\n } }", "hit") == "2:outer;"
+    assert who(LANG_JS, "function outer(): Promise<T> { if (x) {\n hit()\n } }\nfunction b() { switch (x) { case 1: { if (y) {\n hit() } } default: { while (y) {\n hit() } } } }", "hit") == "2:outer;5:b;6:b;"
+}
+
+test "round 2: members named like keywords" {
+    for w in ["if", "for", "while", "switch", "with", "let", "const", "var", "function", "catch", "get function", "async function", "class", "return"] {
+        let sure: str = "function outer() { return { k: 1, "
+        sure.push(w)
+        sure.push("(x) {\n hit()\n } } }")
+        let name: str = w.replace("get ", "").replace("async ", "")
+        assert who(LANG_JS, sure, "hit") == "2:".concat(name).concat(";")
+        let nested: str = "function outer() { return { k: { "
+        nested.push(w)
+        nested.push("(x) {\n hit()\n } } } }")
+        assert who(LANG_JS, nested, "hit") == "2:".concat(name).concat(";")
+    }
+    // the inner brace could open a labelled block
+    for w in ["if", "for", "while", "switch", "with", "function"] {
+        let s: str = "function outer() { k: { "
+        s.push(w)
+        s.push("(x) {\n hit()\n } } }")
+        assert who(LANG_JS, s, "hit") == "2:?;"
+    }
+}
+
+test "round 2: classes without a name do not lend their methods to the outer class" {
+    assert who(LANG_JS, "class Models { static User = class {\n save(){ hit() }\n x = hit\n } }", "hit") == "2:save;3:Models;"
+    assert who(LANG_JS, "class A { a = new (class { p(){\n hit() } })\n b = [class { q(){\n hit() } }]\n c = { k: class extends B { r(){\n hit() } } }\n d = class<T> { s(){\n hit() } } }", "hit") == "2:p;4:q;6:r;8:s;"
+    assert who(LANG_JS, "const K = class<T> { m() {\n hit() } }\nconst L = class { m() {\n hit() } }.x\nexport default class { m() {\n hit() } }", "hit") == "2:K.m;4:m;6:m;"
+    assert who(LANG_JS, "class A extends class {\n m() { hit() } } {\n n(){ hit() }\n}", "hit") == "2:m;3:A.n;"
+}
+
+test "round 2: a comma is not evidence of an object literal" {
+    assert who(LANG_JS, "function outer() { a(), bar()\n{\n hit()\n} }", "hit") == "3:outer;"
+    assert who(LANG_JS, "function outer() { a = 1, foo(x)\n{\n hit()\n} }", "hit") == "3:outer;"
+    assert who(LANG_JS, "function outer() { l: { a = 1, foo(x)\n{\n hit()\n} } }", "hit") == "3:?;"
+}
+
+test "round 2: line breaks where an operand is missing" {
+    assert who(LANG_JS, "const f = () => ++\n hit;\nconst g = () => -\n hit\nconst h = () => n++\nhit", "hit") == "2:f;4:g;6:(top level);"
+    assert who(LANG_JS, "const n = a => 1.\nhit()\nconst m = a => 0x1f\nhit()\nconst o = a => 1..x\nhit()\nconst q = a => 1.5\n .x(hit)", "hit") == "2:(top level);4:(top level);6:(top level);8:q;"
+}
+
+test "round 2: generics in defaults and decorators" {
+    assert who(LANG_JS, "function outer() {\n function inner(value = make<A, B>(hit())) {}\n class C { method(@inject<Service>(\n hit()) value) {}\n @dec<A, B>(\n hit()) n() {} } }", "hit") == "2:outer;4:C;6:C;"
+    assert who(LANG_JS, "function f(\n a = new Map<string,\n hit>()\n) {}", "hit") == "3:(top level);"
+    assert who(LANG_JS, "function f(\n a = x < b, c = y > \n hit\n) {}", "hit") == "3:?;"
+    assert who(LANG_JS, "function f(\n a = x << 1,\n b: hit) {}", "hit") == "3:f;"
+}
+
+test "round 2: angle brackets in arrow bodies" {
+    assert who(LANG_JS, "const f = (i) => i<n\nhit()\nconst g = a > (b + 1)", "hit") == "2:(top level);"
+    assert who(LANG_JS, "const f = (i) => i<n\nhit()\ng = a > (b)", "hit") == "2:(top level);"
+    assert who(LANG_JS, "const f = (i) => i<n\nhit()\na > (b)", "hit") == "2:?;"
+    assert who(LANG_JS, "const f = () => g<A, B>(\n hit), h = () => <Map<A, B>>x(\n hit)\nhit()\nconst i = () => a << b, j = () => c >> hit", "hit") == "2:f;3:h;4:(top level);5:j;"
+}
+
+test "round 2: optional method signatures" {
+    assert who(LANG_JS, "type A = {\n hit?(a: string): void;\n b: { hit?<T>(): T }\n}\nfunction f() {\n hit ? (a) : b\n}", "hit") == "2:(definition);3:(definition);6:?;"
+}
+
+test "round 2: rust functions in trait consts, macro items" {
+    assert who(LANG_RS, "trait T {\n const X: u8 = { fn c() {\n hit() } 1 };\n fn d() { hit() }\n}", "hit") == "3:c;4:T.d;"
+    assert who(LANG_RS, "macro name($$x: expr) {\n hit($$x)\n}\npub macro two {\n (a) => { hit() }\n}\nfn a() { let macro_ = 1; hit() }", "hit") == "2:name;5:two;7:a;"
+}
+
+test "round 3: arrows with a parenthesised return type" {
+    for ty in ["(string | null)", "(T extends string ? A : B)", "keyof (A | B)", "a is (B)", "typeof y | (A)", "(T)"] {
+        let head: str = "const pick = (id: string): ".concat(ty).concat(" => {\n hit(id)\n}")
+        assert who(LANG_JS, head.concat("\nhit()"), "hit") == "2:?;4:(top level);"
+        assert who(LANG_JS, "function outer() {\n".concat(head).concat("\nfoo()\nhit()\n}"), "hit") == "3:?;6:outer;"
+        assert who(LANG_JS, "class S { load = (id): ".concat(ty).concat(" => {\n hit()\n }\n m() { hit() }\n}"), "hit") == "2:?;4:S.m;"
+    }
+    assert who(LANG_JS, "const f = (x): (a: b) => void => {\n hit()\n}\nhit()", "hit") == "2:f;4:(top level);"
+    // conditional expressions, not return types
+    assert who(LANG_JS, "const f = () => a ? (b) : c\nhit()\nconst g = () => a ? b => (c) : d\nhit()", "hit") == "2:(top level);4:(top level);"
+    assert who(LANG_JS, "const f = () => a ? (b) : c =>\n hit", "hit") == "2:?;"
+}
+
+test "round 3: nothing can be called after a postfix operator or a type assertion" {
+    assert who(LANG_JS, "const a = () => count++\n[hit] = [1]\nconst b = () => count--\n(hit())\nconst c = () => count++\n`$${hit}`", "hit") == "2:(top level);4:(top level);6:(top level);"
+    assert who(LANG_JS, "const a = (x) => x as Foo\n(hit())\nconst b = (x) => x satisfies Foo\n[hit]\nconst c = (x) => x\n(hit)\nconst d = (x) => x!\n[hit]", "hit") == "2:(top level);4:(top level);6:c;8:d;"
+}
+
+test "round 4: `as const` and `const T` declare nothing" {
+    assert who(LANG_JS, "export class NotFound extends Error {\n readonly type = 'not_found' as const\n handle = (e: Event) => { hit(e) }\n}", "hit") == "3:NotFound.handle;"
+    assert who(LANG_JS, "class Store {\n state = { a: 1 } as const\n load = async () => { hit() }\n b = [1] as const;\n m() { hit() }\n}", "hit") == "3:Store.load;5:Store.m;"
+    assert who(LANG_JS, "export const ROUTES = {\n home: '/',\n} as const\n\nhit.use(ROUTES)\nconst L = [1] as const\nhandler = () => { hit() }", "hit") == "5:(top level);7:(top level);"
+    assert who(LANG_JS, "function k(){\n const v = {} as const\n foo = () => {\n hit() }\n hit()\n}", "hit") == "4:k;5:k;"
+    assert who(LANG_JS, "function f<const T extends string>(x: T) {\n hit()\n}\nclass C { m<A, const T>(x: T) {\n hit() } }\nconst g = <const T,>(x: T) => {\n hit() }\nhit(<const>x)", "hit") == "2:f;5:C.m;7:g;8:(top level);"
+    assert who(LANG_JS, "x.as\nconst hit = 1", "hit") == "2:(definition);"
+}
+
+test "round 4: functions in parentheses" {
+    for end in [") satisfies Handler", ") as Handler", ")", ")!", ")! as Handler", ") as unknown as Handler"] {
+        let s: str = "function outer() {\n const handler = ((value: string) => {\n hit(value);\n }".concat(end).concat(";\n hit()\n}")
+        assert who(LANG_JS, s, "hit") == "3:handler;5:outer;"
+        assert who(LANG_JS, s.replace(";\n hit()", "\n hit()"), "hit") == "3:handler;5:outer;"
+    }
+    assert who(LANG_JS, "class C { a = (function (b =\n hit) {\n hit() })\n c = <H>((x) => {\n hit() })\n d = ((async (x) => {\n hit() })) }", "hit") == "2:C;3:C.a;5:C.c;7:C.d;"
+    // called on the spot, or part of something else
+    assert who(LANG_JS, "const a = (() => {\n hit() })()\nconst b = (function () {\n hit() }())\nconst c = (function () {\n hit() }).call(x)\nconst d = (() => {\n hit() }).x\nconst e = (() => {\n hit() }, 1)", "hit") == "2:(top level);4:(top level);6:(top level);8:?;10:?;"
+}
+
+test "round 4: a cast that does not end the initializer, and classes with casts" {
+    assert who(LANG_JS, "const a = ((x) => {\n hit() }) satisfies void + 1\nconst b = (() => {\n hit() }) as T && y\nconst c = (() => {\n hit() })! as A | B\nhit()", "hit") == "2:?;4:?;6:c;7:(top level);"
+    assert who(LANG_JS, "const A = class { x: hit\n m() {\n hit() } } as any\nconst B = class { x: hit\n m() {\n hit() } } as any && 1", "hit") == "1:A;3:A.m;4:?;6:m;"
+    assert who(LANG_JS, "const A = (class { x: hit\n m() {\n hit() } }) as any\nconst B = <T>(class {\n m() {\n hit() } })\nhit()", "hit") == "1:?;3:?;6:?;7:(top level);"
+}
+
+test "round 4: a flow match expression is not a method" {
+    assert who(LANG_JS, "function C() {\n return <div>{\n match (x) {\n 'a' => <b>{hit}</b>,\n } }</div>\n}\nconst o = { match(x) {\n hit() } }", "hit") == "4:?;8:match;"
+}
+
+test "round 4: `return (a): T => class {...}` is not a method" {
+    assert who(LANG_JS, "try {\n return (a): a is ((x: A) => B) => class {\n static {\n hit() } }\n} catch (e) {}\nhit()", "hit") == "4:?;6:(top level);"
+    assert who(LANG_JS, "const it = { next() {\n hit() }, return() {\n hit() }, throw(e) {\n hit() } }", "hit") == "2:next;3:return;4:throw;"
+}
+
+test "round 4: a flow interface type without a name" {
+    assert who(LANG_JS, "export type C =\n | interface extends A {x?: hit}\n | interface extends B {x?: hit};\nfunction f() {\n hit() }\ninterface I extends A {\n x: hit }", "hit") == "2:?;3:?;5:f;7:I;"
+}
+
+test "round 3: methods of a go interface without a name" {
+    assert who(LANG_GO, "func f(a any) {\n b := a.(interface{ hit() int })\n hit()\n}\ntype I interface {\n hit() int\n}", "hit") == "2:?;3:f;6:(definition);"
+}
+
+test "round 3: numbers that end in a point, unclear optional signatures" {
+    assert who(LANG_JS, "x = 1.\nclass C { m() {\n hit() } }\ny = 1.5.x\nconst f = () => {\n hit() }\nz = 1.\nconst g = () => {\n hit() }", "hit") == "3:C.m;6:f;9:g;"
+    assert who(LANG_JS, "interface I { a: keyof {\n hit?(x: A): keyof 1\n c: hit } }", "hit") == "2:?;3:I;"
+}
+
+test "round 3: found by comparing generated and damaged files with the parsers" {
+    assert who(LANG_JS, "function f() {\n let v: keyof 1 = () => {\n hit() }\n let w: A B = () => {\n hit() }\n hit()\n}", "hit") == "3:v;5:?;6:f;"
+    assert who(LANG_JS, "const f = (a) => ([b]): Map<A, B> => a ? c : (d: void = 1,\n e): T =>\n hit", "hit") == "3:f;"
+    assert who(LANG_JS, "declare module 'x' {\n  export let hit : any\n  const hit: A\n}\nnamespace A.B {\n  let hit = 1\n}\nfunction g() {\n  let hit = 1\n}", "hit") == "2:(definition);3:(definition);6:(definition);9:g;"
+    assert who(LANG_JS, "for (const hit of x) {}\nconst hit = 1", "hit") == "1:(top level);2:(definition);"
+    assert who(LANG_JS, "const a = (): (A | B) => 1, b = class {\n m() {\n hit() }\n}", "hit") == "3:?;"
+    assert who(LANG_JS, "const f = ([a = hit]) => void /x{/.test(hit)", "hit") == "1:?;"
+    assert who(LANG_PY, "class A:\n    def \\\nm(self):\n        hit()\n    async \\\n  def n(self): hit()\nx = _\\\n\nhit = 1\n", "hit") == "4:A.m;6:A.n;9:(definition);"
+}
+
+test "round 3: defaults of a named function expression" {
+    assert who(LANG_JS, "const n1 = function inner(a =\n hit) {\n hit }\nfunction wrap(){ const go = function go2(a =\n hit) {} }", "hit") == "2:(top level);3:inner;5:wrap;"
+}
+
+test "round 3: a conditional expression in a bare block is no signature" {
+    assert who(LANG_JS, "function f() {}\n{\n hit ? (x) : y\n}", "hit") == "3:?;"
+    assert who(LANG_JS, "type A = B<{\n hit?(x): y\n}>", "hit") == "2:(definition);"
+}
+
+test "round 3: optional generic calls and longer decorators" {
+    assert who(LANG_JS, "const f = () => g?.<A, B>(\n hit(), x)\nhit()\nconst h = () => a[0]<A, B>(\n hit())", "hit") == "2:f;3:(top level);5:h;"
+    assert who(LANG_JS, "class C { m(@dec\n (hit()) arg: string) {} }", "hit") == "2:?;"
+    assert who(LANG_JS, "class C { m(@dec().other(\n hit()) arg: string) {} }", "hit") == "2:?;"
+    assert who(LANG_JS, "class C { @dec().other(\n hit()) m() {} }", "hit") == "2:?;"
+    assert who(LANG_JS, "class C { m(@dec ...rest) {\n hit() } }", "hit") == "2:C.m;"
+}
+
+test "round 3: class extends function, definitions without braces" {
+    assert who(LANG_JS, "class A extends function () {} { m(){\n hit() } }", "hit") == "2:A.m;"
+    assert who(LANG_RS, "struct T<X>(\n hit,\n);\nstruct U(\n hit\n) where X: Y;\nfn a() { hit() }", "hit") == "2:?;5:?;7:a;"
+    assert who(LANG_GO, "type T func(\n a hit,\n)\ntype X [3]struct {\n hit int\n}\ntype Y = map[string]struct {\n a hit\n}\nfunc f() {\n var hit int\n const hit = 1\n hit()\n}", "hit") == "2:?;5:X;8:?;11:(definition);12:(definition);13:f;"
+}
+
+/// Headers that never find their body: the scan has to stay linear (this test would take minutes).
+test "round 2: repeated broken headers" {
+    for l in [LANG_RS, LANG_JS, LANG_PY, LANG_GO, LANG_BLOOD] {
+        for unit in ["fn hit() ", "struct hit ", "fn hit<", "class hit ", "class extends ", "interface hit ", "enum hit ", "def broken()\n", "class hit\n", "const hit = ", "let hit = ", "const hit = a<", "function hit(", "func hit() ", "type hit ", "trait hit ", "hit<hit<", "a ? (hit) : ", "{hit(", "{ get ", "@hit "] {
+            let s: str = ""
+            for i in 0..50000 { s.push(unit) }
+            s.push("\nhit()")
+            let b = std.bytes.of_str(s)
+            let x = scan_extents(l, b.view_of())
+            assert !x.ok || x.real.len() == x.exts.len()
+        }
+    }
+}
+
+/// The index bytes of every sample, checksummed. The expected values were recorded from the
+/// scanner as it was before it could also emit structure tokens.
+test "index segments are byte-identical to the scanner before extents" {
+    let got: str = ""
+    for l in 1..6 {
+        let b = one_seg(l.to_u8(), sample(l.to_u8()))
+        std.text.push_u64(mut got, csum(b.view_of(), 0, b.len()).to_u64())
+        got.push(",")
+        std.text.push_u64(mut got, b.len())
+        got.push(";")
+    }
+    assert got == "448102054,472;1189900346,236;2397140324,408;107991962,351;1908451017,374;"
+}

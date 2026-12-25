@@ -45,3 +45,6 @@ jobs:
 
       - name: Crash-safety and CLI conformance tests
         run: bash tests/crash.sh "$RUNNER_TEMP/bci"
+
+      - name: Reference context tests
+        run: bash tests/context.sh "$RUNNER_TEMP/bci"

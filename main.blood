@@ -9,7 +9,7 @@ pub fn kind_name(k: u32) -> str {
 }
 
 priv fn usage() -> str {
-    "usage: bci index [DIR] [FILE...] [--rebuild]   build or refresh the index (FILE... = only those root-relative paths; --rebuild = start over)\n       bci find NAME [DIR] [--fresh]        where NAME is defined\n       bci refs NAME [DIR] [--fresh]        where NAME is used (lexical)\n       bci defs [DIR]               dump every definition as TSV\n       bci selfcheck DIR            scanner desync check\n"
+    "usage: bci index [DIR] [FILE...] [--rebuild]   build or refresh the index (FILE... = only those root-relative paths; --rebuild = start over)\n       bci find NAME [DIR] [--fresh]        where NAME is defined\n       bci refs NAME [DIR] [--fresh]        where NAME is used (lexical)\n       bci refs NAME [DIR] [--fresh] --context [--limit N]\n                                    same, as `path:line: in ENCLOSING | source line`; ENCLOSING is the innermost named\n                                    definition, `(definition)`, `(top level)` or `?` (unknown); first 200 hits, --limit 0 = all\n       bci defs [DIR]               dump every definition as TSV\n       bci selfcheck DIR            scanner desync check\n"
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.os.Libc } {
@@ -31,9 +31,53 @@ priv fn push_hit(mut out: std.bytes.Bytes, h: Hit, name: str, defs: bool) {
     out.push_str("\n")
 }
 
+/// Hits printed by `refs --context` unless `--limit` says otherwise.
+pub const CONTEXT_LIMIT: u64 = 200
+
+/// Longest source excerpt per line, in characters.
+const EXCERPT: u64 = 160
+
+/// Prints reference hits as `path:line: in ENCLOSING | source line`, at most `limit` of them (0 = no
+/// limit), followed by a `... ` line when some were left out. Hits of one file are adjacent.
+priv fn push_context(dir: str, hits: Vec<Hit>, name: str, limit: u64, mut out: std.bytes.Bytes) needs { std.sys.Fs } {
+    let shown: u64 = if limit == 0 || hits.len() < limit { hits.len() } else { limit }
+    let i: u64 = 0
+    while i < shown {
+        let path: str = hits[i].path.clone()
+        let lang: u8 = lang_of(path)
+        let src: Vec<u8> = std.sys.Fs.read(std.path.join(dir, path)) catch { std.sys.IoError { .. } => [] }
+        let sc = Scan.new()
+        scan_source(lang, src.view_of(), mut sc)
+        let x = scan_extents(lang, src.view_of())
+        let lines: Vec<u32> = line_starts(src.view_of())
+        while i < shown && hits[i].path == path {
+            let line: u32 = hits[i].line
+            out.push_str(path)
+            out.push_str(":")
+            out.push_u64(line.to_u64())
+            out.push_str(": in ")
+            let pl = enclosing(lang, src.view_of(), x, sc, name, line)
+            out.push_str(pl.label)
+            out.push_str(" | ")
+            if line >= 1u32 && line.to_u64() <= lines.len() { push_line_text(mut out, src.view_of(), lines[(line - 1u32).to_u64()], pl.at, name.len(), EXCERPT) }
+            out.push_str("\n")
+            i += 1
+        }
+    }
+    if shown == hits.len() { return }
+    let files: u64 = 0
+    for k in shown..hits.len() { if k == shown || hits[k].path != hits[k - 1].path { files += 1 } }
+    out.push_str("... bci: ")
+    out.push_u64(hits.len() - shown)
+    out.push_str(" more hits not shown (")
+    out.push_u64(files)
+    out.push_str(" files); pass --limit N to see more (--limit 0 = all), or search a more specific name\n")
+}
+
 /// Maps the base index and answers a name query over base + deltas; fails when the index is
-/// missing, in an old format, or its deltas are inconsistent.
-priv fn run_query_locked(dir: str, name: str, defs: bool, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+/// missing, in an old format, or its deltas are inconsistent. With `context`, the hits are
+/// left in `found` for the caller to describe once the lock is released.
+priv fn run_query_locked(dir: str, name: str, defs: bool, context: bool, mut found: Vec<Hit>, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } {
     let m = std.os.mmap_ro(base_path(dir)) catch { std.os.Errno { .. } => { std.sys.Stdio.eprintln("bci: no index here; run `bci index` first"); return 1u8 } }
     let v = m.view_of()
     let rc: u8 = 0u8
@@ -54,7 +98,7 @@ priv fn run_query_locked(dir: str, name: str, defs: bool, mut out: std.bytes.Byt
                 std.sys.Stdio.eprintln("bci: index data is damaged; run `bci index --rebuild`")
                 rc = 1u8
             } else {
-                for h in hits { push_hit(mut out, h, name, defs) }
+                for h in hits { if context { found.push(h.clone()) } else { push_hit(mut out, h, name, defs) } }
                 if hits.len() == 0 {
                     // An empty answer is only trustworthy if the index is current. Checked here, under
                     // the same shared lock as the query, so no writer can slip in between.
@@ -92,13 +136,16 @@ priv fn run_query_locked(dir: str, name: str, defs: bool, mut out: std.bytes.Byt
 
 /// Queries under a shared lock so a concurrent writer (which holds the lock exclusively while it
 /// replaces the base and removes deltas) can never be seen half-done.
-priv fn run_query(dir: str, name: str, defs: bool, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+priv fn run_query(dir: str, name: str, defs: bool, context: bool, limit: u64, mut out: std.bytes.Bytes) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     if index_dir_state(dir) != 1u8 { std.sys.Stdio.eprintln("bci: no index here; run `bci index` first"); return 1u8 }
     let probe = std.sys.Fs.lstat(base_path(dir)) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bci: no index here; run `bci index` first"); return 1u8 } }
     let _ = probe
     let tmp = std.bytes.Bytes.new()
-    let rc: u8 = std.sys.Fs.with_lock(lock_path(dir), std.os.FlockMode.Shared) { run_query_locked(dir, name, defs, mut tmp) }?
+    let found: Vec<Hit> = []
+    let rc: u8 = std.sys.Fs.with_lock(lock_path(dir), std.os.FlockMode.Shared) { run_query_locked(dir, name, defs, context, mut found, mut tmp) }?
     out.push_bytes(tmp.view_of())
+    // Outside the lock: only source files are read, and a hit no longer on its line is shown as `?`.
+    if rc == 0u8 && context { push_context(dir, found, name, limit, mut out) }
     rc
 }
 
@@ -145,10 +192,28 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc
         out.push_u64((std.perf.now_ns() - t0) / 1000000u64)
         out.push_str("\n")
     } else if (cmd == "find" || cmd == "refs") && args.len() >= 2 {
-        // positional: NAME [DIR]; flag: --fresh (walk-update the index before answering)
+        // positional: NAME [DIR]; flags: --fresh (walk-update the index before answering), and for
+        // refs --context [--limit N]
         let pos: Vec<str> = []
         let fresh: bool = false
-        for i in 1..args.len() { if args[i] == "--fresh" { fresh = true } else { pos.push(args[i].clone()) } }
+        let context: bool = false
+        let limit: Option<u64> = .None
+        let i: u64 = 1
+        while i < args.len() {
+            if args[i] == "--fresh" { fresh = true }
+            else if args[i] == "--context" { context = true }
+            else if args[i] == "--limit" {
+                i += 1
+                let v: str = if i < args.len() { args[i].clone() } else { "" }
+                let n = std.num.parse_u64(v) catch { _ => { std.sys.Stdio.eprintln("bci: --limit needs a number (0 = all)"); return 2u8 } }
+                limit = .Some(n)
+            } else { pos.push(args[i].clone()) }
+            i += 1
+        }
+        if (context || limit.is_some()) && (cmd != "refs" || !context) {
+            std.sys.Stdio.eprintln("bci: --context works with `refs` only, and --limit needs --context")
+            return 2u8
+        }
         if pos.len() < 1 {
             std.sys.Stdio.write_out(std.bytes.of_str(usage()).view_of())?
             return 2u8
@@ -163,7 +228,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.os.Libc
                 std.sys.Stdio.eprintln(w)
             }
         }
-        let rc = run_query(dir, pos[0], cmd == "find", mut out)?
+        let rc = run_query(dir, pos[0], cmd == "find", context, limit ?? CONTEXT_LIMIT, mut out)?
         if rc != 0u8 { return rc }
     } else if cmd == "defs" {
         let dir: str = if args.len() > 1 { args[1] } else { "." }
