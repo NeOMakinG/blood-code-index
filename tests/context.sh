@@ -43,7 +43,7 @@ rm "$T/r/src/c.js"
 { printf 'long = "'; for i in $(seq 1 200); do printf '\303\251'; done; printf '"\n'; } > "$T/r/src/l.py"
 line=$("$BCI" refs long "$T/r" --context --fresh | sed 's/^.*| //')
 want='long = "'; for i in $(seq 1 151); do want="$want$(printf '\303\251')"; done
-same "$line" "$want…" "source line cut at 160 characters, the cut marked"
+same "$line" "${want}…" "source line cut at 160 characters, the cut marked"
 # ... around the hit when that is further to the right
 { printf 'x = ['; for i in $(seq 1 200); do printf 'aa, '; done; printf 'faraway, '; for i in $(seq 1 200); do printf 'bb, '; done; printf ']\n'; } > "$T/r/src/l.py"
 line=$("$BCI" refs faraway "$T/r" --context --fresh)
